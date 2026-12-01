@@ -70,3 +70,124 @@ def test_extreme_plant_no_nan():
     for _ in range(2000):
         v.step(rng.integers(0, 2, size=16))
     assert np.isfinite(v.states).all()
+
+
+# --- Trainer ---------------------------------------------------------------
+import time
+
+import pytest
+
+from backend.trainer import Trainer, evaluate, plant_mismatch
+
+
+def test_short_training_counts_episodes(tmp_path):
+    t = Trainer(tmp_path)
+    assert t.start(32, PLANT, TRACK_HALF)
+    assert t.wait(60)
+    assert t.agent.episodes == 32
+    assert t.status()["done"] == 32 and not t.running
+    assert (tmp_path / "rede_dqn.npz").exists()
+
+
+def test_training_accumulates(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(32, PLANT, TRACK_HALF); t.wait(60)
+    first = t.agent.transitions
+    t.start(32, PLANT, TRACK_HALF); t.wait(60)
+    assert t.agent.episodes == 64 and t.agent.transitions > first
+
+
+def test_start_while_running_returns_false(tmp_path):
+    t = Trainer(tmp_path)
+    assert t.start(5000, PLANT, TRACK_HALF)
+    try:
+        assert not t.start(10, PLANT, TRACK_HALF)
+    finally:
+        t.cancel(); t.wait(10)
+
+
+def test_cancel_keeps_progress(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(5000, PLANT, TRACK_HALF)
+    deadline = time.time() + 60
+    while t.status()["done"] < 16 and time.time() < deadline:
+        time.sleep(0.05)
+    t.cancel()
+    assert t.wait(5)
+    assert t.agent.episodes >= 16
+    assert (tmp_path / "rede_dqn.npz").exists()
+
+
+def test_reset_network(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(32, PLANT, TRACK_HALF); t.wait(60)
+    t.reset_network()
+    assert not t.agent.trained and t.agent.best is None
+
+
+def test_reload_from_disk(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(32, PLANT, TRACK_HALF); t.wait(60)
+    again = Trainer(tmp_path)
+    assert again.agent.episodes == 32
+    states = np.random.default_rng(0).normal(scale=0.1, size=(10, 4))
+    assert [again.agent.greedy_direction(s) for s in states] == [t.agent.greedy_direction(s) for s in states]
+
+
+def test_load_bytes_rejects_during_training(tmp_path):
+    t = Trainer(tmp_path)
+    data = t.export_bytes()
+    t.start(5000, PLANT, TRACK_HALF)
+    try:
+        with pytest.raises(RuntimeError):
+            t.load_bytes(data)
+    finally:
+        t.cancel(); t.wait(10)
+
+
+def test_load_bytes_invalid_keeps_agent(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(32, PLANT, TRACK_HALF); t.wait(60)
+    with pytest.raises(ValueError):
+        t.load_bytes(b"lixo")
+    assert t.agent.episodes == 32
+
+
+def test_status_shape(tmp_path):
+    t = Trainer(tmp_path)
+    t.start(5000, PLANT, TRACK_HALF)
+    try:
+        time.sleep(0.3)
+        st = t.status()
+        assert st["running"] and st["total"] == 5000
+        assert len(st["envs"]) == 16 and all(len(e) == 3 for e in st["envs"])
+        for key in ("done", "speed", "curve", "episodes_total", "best_score", "trained", "meta"):
+            assert key in st
+    finally:
+        t.cancel(); t.wait(10)
+
+
+def test_plant_mismatch():
+    meta = {"plant": dict(PLANT), "randomize": False}
+    assert not plant_mismatch(dict(PLANT, track_length=4.8), meta)
+    assert plant_mismatch(dict(PLANT, force_mag=10.2), meta)
+    rmeta = dict(meta, randomize=True)
+    assert not plant_mismatch(dict(PLANT, force_mag=11.5), rmeta)
+    assert plant_mismatch(dict(PLANT, force_mag=12.5), rmeta)
+    assert not plant_mismatch(dict(PLANT, force_mag=99), {})
+
+
+@pytest.mark.slow
+def test_learns_to_balance(tmp_path):
+    t = Trainer(tmp_path)
+    t0 = time.time()
+    t.start(500, PLANT, TRACK_HALF, disturb=True)
+    assert t.wait(300)
+    elapsed = time.time() - t0
+    agent = t.agent
+    if agent.best is not None:
+        agent.online.copy_from(agent.best)
+    score = evaluate(agent, PLANT, TRACK_HALF, episodes=20, seed=123)
+    print(f"\n500 partidas: {elapsed:.1f} s, média {score:.1f} passos")
+    assert score >= 450
+    assert elapsed <= 120

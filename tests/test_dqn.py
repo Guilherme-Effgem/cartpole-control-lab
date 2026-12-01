@@ -68,9 +68,9 @@ from backend.dqn import DQNAgent, normalize
 def test_epsilon_decays_by_transitions():
     agent = DQNAgent(seed=0)
     assert agent.epsilon() == pytest.approx(1.0)
-    agent.transitions = 10_000
+    agent.transitions = DQNAgent.EPS_DECAY // 2
     assert agent.epsilon() == pytest.approx(0.525)
-    agent.transitions = 40_000
+    agent.transitions = DQNAgent.EPS_DECAY * 2
     assert agent.epsilon() == pytest.approx(0.05)
 
 

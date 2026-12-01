@@ -2,9 +2,17 @@
 from __future__ import annotations
 
 import math
+import os
+import sys
+import threading
+import time
+from collections import deque
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
+from backend.dqn import DQNAgent
 from backend.physics import PLANT_KEYS, LabCartPole
 
 N_ENVS = 16
@@ -95,3 +103,201 @@ def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int
         lengths[newly] = steps[newly]
         done |= finished
     return float(lengths.mean())
+
+
+# ---------------------------------------------------------------------------
+# Treinador global
+# ---------------------------------------------------------------------------
+
+EVAL_EVERY = 25
+EVAL_EPISODES = 5
+MAX_EPISODES = 20_000
+SPEEDS = {1: 50.0, 4: 200.0, "max": None}  # passos de lote por segundo
+FILE_NAME = "rede_dqn.npz"
+
+
+def default_data_dir() -> Path:
+    override = os.environ.get("CARTPOLE_LAB_DATA_DIR")
+    if override:
+        return Path(override)
+    if sys.platform == "win32" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "CartPoleControlLab"
+    return Path.home() / ".cartpole-control-lab"
+
+
+def plant_mismatch(config: dict, meta: dict) -> bool:
+    """Planta atual fora da planta do treino (1%; ±20% a mais se treinou variando a planta)."""
+    plant = (meta or {}).get("plant")
+    if not plant:
+        return False
+    band = RANDOMIZE if meta.get("randomize") else 0.0
+    for k in PLANT_KEYS:
+        if k not in plant or k not in config:
+            continue
+        ref = float(plant[k])
+        tol = 0.01 + (band if k != "gravity" else 0.0)
+        if abs(float(config[k]) - ref) > tol * abs(ref) + 1e-12:
+            return True
+    return False
+
+
+class Trainer:
+    """Uma rede por processo; o treino roda numa thread e os painéis só leem."""
+
+    def __init__(self, data_dir: Path):
+        self.data_dir = Path(data_dir)
+        self.lock = threading.Lock()
+        self.agent = DQNAgent(seed=int(time.time()) % 100_000)
+        self.running = False
+        self.speed: int | str = "max"
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._done = 0
+        self._total = 0
+        self._envs: list[list] = []
+        self._curve: list[float] = []
+        path = self.data_dir / FILE_NAME
+        if path.exists():
+            try:
+                self.agent = DQNAgent.from_bytes(path.read_bytes())
+            except (OSError, ValueError):
+                pass
+
+    # -- comandos -------------------------------------------------------------
+    def start(self, episodes: int, plant: dict, track_half: float,
+              disturb: bool = True, randomize: bool = False) -> bool:
+        with self.lock:
+            if self.running:
+                return False
+            self.running = True
+            self._cancel.clear()
+            self._done = 0
+            self._total = int(np.clip(int(episodes), 1, MAX_EPISODES))
+            self._curve = []
+            self._envs = []
+        base = {k: float(plant[k]) for k in PLANT_KEYS}
+        self._thread = threading.Thread(
+            target=self._run,
+            args=(self._total, base, float(track_half), bool(disturb), bool(randomize)),
+            daemon=True)
+        self._thread.start()
+        return True
+
+    def cancel(self):
+        self._cancel.set()
+
+    def set_speed(self, speed):
+        if speed in SPEEDS:
+            self.speed = speed
+
+    def reset_network(self):
+        with self.lock:
+            if self.running:
+                return
+            self.agent = DQNAgent(seed=int(time.time()) % 100_000)
+            self._curve = []
+        self._save()
+
+    def export_bytes(self) -> bytes:
+        with self.lock:
+            return self.agent.to_bytes()
+
+    def load_bytes(self, data: bytes):
+        with self.lock:
+            if self.running:
+                raise RuntimeError("treino em andamento")
+        agent = DQNAgent.from_bytes(data)
+        with self.lock:
+            if self.running:
+                raise RuntimeError("treino em andamento")
+            self.agent = agent
+            self._curve = []
+        self._save()
+
+    def wait(self, timeout: float) -> bool:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+        return not self.running
+
+    def status(self) -> dict:
+        with self.lock:
+            agent = self.agent
+            return {
+                "running": self.running,
+                "done": self._done,
+                "total": self._total,
+                "speed": self.speed,
+                "envs": [list(e) for e in self._envs],
+                "curve": list(self._curve),
+                "episodes_total": agent.episodes,
+                "best_score": agent.best_score,
+                "trained": agent.trained,
+                "meta": dict(agent.meta),
+            }
+
+    # -- treino ---------------------------------------------------------------
+    def _save(self):
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.data_dir / (FILE_NAME + ".tmp")
+            tmp.write_bytes(self.export_bytes())
+            tmp.replace(self.data_dir / FILE_NAME)
+        except OSError:
+            pass
+
+    def _evaluate_best(self, base: dict, track_half: float):
+        agent = self.agent
+        score = evaluate(agent, base, track_half, EVAL_EPISODES, seed=agent.episodes)
+        best = agent.online.clone()
+        with self.lock:
+            if agent.best is None or score >= agent.best_score:
+                agent.best = best
+                agent.best_score = score
+
+    def _run(self, total: int, base: dict, track_half: float, disturb: bool, randomize: bool):
+        agent = self.agent
+        vec = VecCartPole(N_ENVS, base, track_half, disturb, randomize, np.random.default_rng())
+        recent: deque = deque(maxlen=20)
+        done = 0
+        next_eval = EVAL_EVERY
+        last = time.perf_counter()
+        try:
+            while done < total and not self._cancel.is_set():
+                states = vec.states
+                actions = agent.act_batch(states)
+                next_states, rewards, terminated, finished, lengths = vec.step(actions)
+                agent.observe(states, actions, rewards, next_states, terminated.astype(float))
+                finished_idx = np.flatnonzero(finished)[: total - done]
+                for i in finished_idx:
+                    recent.append(lengths[i] * DT)
+                done += len(finished_idx)
+                snapshot = [[round(float(s[0]), 3), round(float(s[2]), 3), bool(f)]
+                            for s, f in zip(vec.states, vec.fallen_flash)]
+                with self.lock:
+                    agent.episodes += len(finished_idx)
+                    self._done = done
+                    self._envs = snapshot
+                    if len(finished_idx):
+                        self._curve.append(round(float(np.mean(recent)), 3))
+                        del self._curve[:-200]
+                if done >= next_eval:
+                    self._evaluate_best(base, track_half)
+                    next_eval += EVAL_EVERY
+                rate = SPEEDS.get(self.speed)
+                if rate:
+                    wait = 1.0 / rate - (time.perf_counter() - last)
+                    if wait > 0:
+                        time.sleep(wait)
+                else:
+                    time.sleep(0)
+                last = time.perf_counter()
+            if done > 0 and done % EVAL_EVERY:
+                self._evaluate_best(base, track_half)
+            with self.lock:
+                agent.meta = {"plant": base, "disturb": disturb, "randomize": randomize,
+                              "date": datetime.now().isoformat(timespec="seconds")}
+        finally:
+            with self.lock:
+                self.running = False
+            self._save()

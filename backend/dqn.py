@@ -138,12 +138,12 @@ class DQNAgent:
     LR = 1e-3
     BATCH = 64
     BUFFER = 50_000
-    WARMUP = 1_000
-    TARGET_SYNC = 500
+    WARMUP = 500
+    TARGET_SYNC = 250
     EPS_START = 1.0
     EPS_END = 0.05
-    EPS_DECAY = 20_000
-    UPDATES_PER_BATCH = 4
+    EPS_DECAY = 5_000
+    UPDATES_PER_BATCH = 32
     SIZES = (4, 64, 64, 2)
 
     def __init__(self, seed: int = 0):
