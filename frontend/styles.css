@@ -94,3 +94,20 @@ kbd{display:inline-block;min-width:22px;padding:2px 6px;border:1px solid var(--l
 .rules-dialog.side-a{inset:auto auto 16px 16px}
 .rules-dialog{width:min(500px,calc(100vw - 32px));padding:14px}
 .rules-dialog .rules input{padding:5px 3px;min-width:44px}
+
+/* 0.4.0: rede neural e tela de treinamento */
+.nn-panel{padding:16px;margin-top:18px}
+.nn-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:16px}
+.nn-info{color:var(--text);font-size:12px;line-height:1.7}.nn-info small{color:var(--muted)}
+.nn-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.nn-actions .btn{text-align:center;text-decoration:none}
+.btn[disabled],.btn.disabled{opacity:.45;cursor:not-allowed;pointer-events:none}
+.nn-panel-info{margin:12px 0 0;font-size:13px;font-weight:650}
+.nn-warning{margin:8px 0 0;padding:8px 10px;border:1px solid #70572e;border-radius:6px;background:#2a2112;color:var(--amber);font-size:12px;line-height:1.5}
+#nnState.ok{color:var(--green)}#nnState.warn{color:var(--amber)}
+.num-input{width:90px;background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:7px 9px;border-radius:5px;font-size:13px}
+.train-progress-panel{padding:14px 16px;margin-bottom:18px}
+.train-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:14px;font-variant-numeric:tabular-nums}
+.train-progress{height:10px;margin-top:10px}
+.train-grid{display:grid;grid-template-columns:3fr 2fr;gap:18px}
+.train-canvas-panel{padding:16px;min-width:0}.train-canvas-panel canvas{width:100%;height:auto;display:block;margin-top:12px;background:#0c1420;border-radius:6px}
+@media(max-width:900px){.nn-grid,.train-grid{grid-template-columns:1fr}}

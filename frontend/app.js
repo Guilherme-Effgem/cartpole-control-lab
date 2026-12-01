@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const PANELS = ["a", "b"];
 const COLORS = { a: "#49a6ff", b: "#38d6a0" };
-const CTRL_NAMES = { fuzzy: "Fuzzy", pid: "PID", manual: "Manual" };
+const CTRL_NAMES = { fuzzy: "Fuzzy", pid: "PID", manual: "Manual", nn: "Rede Neural" };
 const DT = 0.02;
 const HISTORY_SECONDS = 65;
 const BENCH = 12 * Math.PI / 180;
@@ -324,6 +324,7 @@ function syncInputsFromServer(d) {
   }
   for (const [id, p] of Object.entries(PHYS)) { $(id).value = d.config[p.key]; physLabel(id); }
   $("speedSelect").value = String(d.speed);
+  $("trainSpeed").value = String(d.training.speed);
   $("autoRise").checked = d.auto_rise;
   $("autoDisturb").checked = d.auto_disturb.enabled;
   $("autoInterval").value = d.auto_disturb.interval;
@@ -390,6 +391,8 @@ function updateDashboard(d) {
     $(key + "ResBench").textContent = s.time > 0 ? `${num(100 * s.time_in_bench / s.time, 1)}%` : "0%";
     $(key + "ResX").textContent = `${num(s.x)} m (${num(s.max_abs_x)})`;
   }
+  updateNn(d);
+  updateTraining(d);
   $("legendA").textContent = `A · ${CTRL_NAMES[d.panels.a.controller]}`;
   $("legendB").textContent = `B · ${CTRL_NAMES[d.panels.b.controller]}`;
   drawAngleChart();
@@ -559,6 +562,174 @@ function drawAngleChart() {
   ctx.textAlign = "right"; ctx.fillText(`${num(tEnd, 1)} s`, w - pad.r, h - 12);
   ctx.textAlign = "center"; ctx.fillText("tempo", w / 2, h - 12);
   ctx.save(); ctx.translate(18, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("Ângulo (rad)", 0, 0); ctx.restore();
+  ctx.textAlign = "left";
+}
+
+// ---------------------------------------------------------------------------
+// Rede neural: seção da bancada e tela de treinamento
+// ---------------------------------------------------------------------------
+const PLANT_LABELS = [["cart_mass", "carrinho", "kg", 2], ["pole_mass", "haste", "kg", 2],
+  ["pole_length", "comprimento", "m", 2], ["force_mag", "força", "N", 1], ["gravity", "gravidade", "m/s²", 1]];
+const trainFlash = new Array(16).fill(0);
+
+function plantText(plant) {
+  return PLANT_LABELS.map(([k, name, unit, dd]) => `${name} ${num(plant[k], dd)} ${unit}`).join(" · ");
+}
+function dateText(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("pt-BR");
+}
+function showTrainView(on) {
+  $("benchView").hidden = on;
+  $("trainView").hidden = !on;
+  window.scrollTo(0, 0);
+  if (on && latest) updateTraining(latest);
+}
+function nnMessage(text, isError = false) {
+  $("nnMessage").textContent = text;
+  $("nnMessage").style.color = isError ? "var(--red)" : "";
+}
+function speedValue() { const v = $("trainSpeed").value; return v === "max" ? "max" : Number(v); }
+
+$("nnOpenTrain").onclick = () => showTrainView(true);
+$("trainBack").onclick = () => showTrainView(false);
+$("trainStart").onclick = () => {
+  let episodes = Math.round(Number($("trainEpisodes").value));
+  if (!Number.isFinite(episodes)) episodes = 500;
+  episodes = Math.max(1, Math.min(20000, episodes));
+  $("trainEpisodes").value = episodes;
+  send("train_speed", { value: speedValue() });
+  send("train", { episodes, disturb: $("trainDisturb").checked, randomize: $("trainRandomize").checked });
+};
+$("trainCancel").onclick = () => send("train_cancel");
+$("trainSpeed").onchange = () => send("train_speed", { value: speedValue() });
+$("nnUpload").onclick = () => $("nnFile").click();
+$("nnFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const res = await fetch("/nn/upload", { method: "POST", body: file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `erro ${res.status}`);
+    nnMessage(`Rede "${file.name}" carregada: ${body.episodes} treinamentos.`);
+  } catch (err) {
+    nnMessage(`Não foi possível carregar "${file.name}": ${err.message}`, true);
+  }
+};
+$("nnReset").onclick = () => {
+  if (confirm("Zerar a rede? O que ela aprendeu será apagado (baixe antes se quiser guardar).")) {
+    send("nn_reset");
+    nnMessage("Rede zerada.");
+  }
+};
+
+function updateNn(d) {
+  const nn = d.nn, training = d.training.running;
+  const meta = nn.meta || {};
+  $("nnDownload").classList.toggle("disabled", !nn.trained || training);
+  $("nnUpload").disabled = training;
+  $("nnReset").disabled = training;
+  $("startBtn").disabled = training;
+  const state = $("nnState");
+  state.className = "unit";
+  if (training) state.textContent = "treinando...";
+  else if (!nn.trained) state.textContent = "sem rede";
+  else if (nn.plant_mismatch) { state.textContent = "planta diferente da do treino"; state.classList.add("warn"); }
+  else { state.textContent = "pronta"; state.classList.add("ok"); }
+  if (nn.trained) {
+    const extras = [meta.disturb ? "com perturbação" : "sem perturbação",
+      meta.randomize ? "planta variando ±20%" : null].filter(Boolean).join(", ");
+    $("nnInfo").innerHTML = `<strong>${nn.episodes}</strong> treinamentos · melhor avaliação ${num(d.training.best_score * 0.02, 1)} s de 10 s<br>`
+      + (meta.plant ? `<small>Treinada com: ${plantText(meta.plant)} (${extras})<br>${dateText(meta.date)}</small>` : "");
+  } else {
+    $("nnInfo").textContent = "Nenhuma rede treinada ainda. Abra a tela de treinamento ou carregue um arquivo .npz.";
+  }
+  for (const key of PANELS) {
+    if (d.panels[key].controller !== "nn") continue;
+    $(key + "NnInfo").textContent = nn.trained ? `Rede com ${nn.episodes} treinamentos` : "Rede não treinada: o carrinho fica sem força";
+    const warn = $(key + "NnWarn");
+    warn.hidden = !(nn.trained && nn.plant_mismatch);
+    if (!warn.hidden) warn.textContent = `Rede treinada com outra planta (${plantText(meta.plant)}). Ela pode controlar pior.`;
+  }
+}
+
+function updateTraining(d) {
+  const t = d.training;
+  $("trainStart").disabled = t.running;
+  $("trainCancel").disabled = !t.running;
+  const pct = t.total ? Math.min(100, 100 * t.done / t.total) : 0;
+  $("trainProgress").style.width = `${pct}%`;
+  $("trainProgressText").textContent = t.running ? `Partida ${t.done} de ${t.total}`
+    : !t.total ? "Pronto para treinar"
+    : t.done < t.total ? `Treino interrompido: ${t.done} de ${t.total} partidas (o que aprendeu foi mantido)`
+    : `Treino concluído: ${t.done} de ${t.total} partidas`;
+  $("trainTotal").textContent = t.trained
+    ? `Total da rede: ${t.episodes_total} treinamentos · melhor avaliação ${num(t.best_score * 0.02, 1)} s`
+    : "Rede sem treino";
+  if ($("trainView").hidden) return;
+  drawTrainGrid(t.envs, d.config);
+  drawTrainCurve(t.curve);
+}
+
+function drawTrainGrid(envs, cfg) {
+  const canvas = $("trainGrid"), ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height, cols = 4, rows = 4;
+  const cw = w / cols, ch = h / rows, now = performance.now();
+  ctx.fillStyle = "#0c1420"; ctx.fillRect(0, 0, w, h);
+  const half = cfg.track_length / 2;
+  const scale = (cw - 24) / cfg.track_length;
+  for (let i = 0; i < cols * rows; i++) {
+    const ox = (i % cols) * cw, oy = Math.floor(i / cols) * ch;
+    ctx.strokeStyle = "#1c2a3a"; ctx.lineWidth = 1; ctx.strokeRect(ox + 0.5, oy + 0.5, cw - 1, ch - 1);
+    const env = envs[i];
+    if (!env) continue;
+    const [x, theta, fallen] = env;
+    if (fallen) trainFlash[i] = now + 300;
+    const color = trainFlash[i] > now ? "#ff7373" : COLORS.a;
+    const ground = oy + ch - 34;
+    const cx = ox + cw / 2 + Math.max(-half, Math.min(half, x)) * scale;
+    ctx.strokeStyle = "#42566c"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(ox + 12, ground + 12); ctx.lineTo(ox + cw - 12, ground + 12); ctx.stroke();
+    const poleL = Math.min(ch - 60, 110);
+    ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(cx, ground - 6);
+    ctx.lineTo(cx + Math.sin(theta) * poleL, ground - 6 - Math.cos(theta) * poleL); ctx.stroke();
+    ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(cx - 18, ground - 12, 36, 16, 4); ctx.fill();
+    ctx.fillStyle = "#5d7086"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(`#${i + 1}`, ox + 8, oy + 16);
+  }
+  if (!envs.length) {
+    ctx.fillStyle = "rgba(12,20,32,.6)"; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#8fa1b5"; ctx.font = "18px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Escolha o nº de treinamentos e clique em Treinar", w / 2, h / 2);
+  }
+  ctx.textAlign = "left";
+}
+
+function drawTrainCurve(curve) {
+  const canvas = $("trainCurve"), ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  const pad = { l: 56, r: 18, t: 18, b: 40 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  ctx.fillStyle = "#0c1420"; ctx.fillRect(0, 0, w, h);
+  ctx.font = "13px sans-serif"; ctx.strokeStyle = "#26384b"; ctx.fillStyle = "#a7b7c8"; ctx.lineWidth = 1;
+  for (let s = 0; s <= 10; s += 2) {
+    const y = pad.t + ph - (s / 10) * ph;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(`${s} s`, pad.l - 8, y + 4);
+  }
+  ctx.textAlign = "center"; ctx.fillText("partidas (mais recentes à direita)", pad.l + pw / 2, h - 12);
+  if (curve.length >= 2) {
+    ctx.strokeStyle = COLORS.b; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.beginPath();
+    curve.forEach((v, i) => {
+      const x = pad.l + (i / (curve.length - 1)) * pw, y = pad.t + ph - (Math.min(10, v) / 10) * ph;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = COLORS.b; ctx.textAlign = "right"; ctx.font = "bold 15px sans-serif";
+    ctx.fillText(`${num(curve[curve.length - 1], 1)} s`, w - pad.r, pad.t + 16);
+  }
   ctx.textAlign = "left";
 }
 

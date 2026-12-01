@@ -1,5 +1,11 @@
 ﻿from __future__ import annotations
 
+import os
+
+# Rede pequena: várias threads do OpenBLAS só disputam a CPU com o navegador e o servidor
+# (treino ~3x mais lento). Precisa vir antes do primeiro import do numpy.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 import asyncio
 import contextlib
 import math

@@ -122,3 +122,8 @@ def test_from_bytes_rejects_garbage():
     for data in (b"abc", _npz(**missing), _npz(**wrong_shape), _npz(**wrong_version)):
         with pytest.raises(ValueError):
             DQNAgent.from_bytes(data)
+
+
+def test_unreadable_file_message_is_plain():
+    with pytest.raises(ValueError, match="não é um arquivo de rede do CartPole Control Lab"):
+        DQNAgent.from_bytes(b"lixo")

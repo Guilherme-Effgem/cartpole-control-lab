@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CartPole Control Lab</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/styles.css?v=0.3.3">
+  <link rel="stylesheet" href="/static/styles.css?v=0.4.0">
 </head>
 <body>
   <header class="topbar">
@@ -20,11 +20,12 @@
   </header>
 
   <main class="layout">
+  <div id="benchView">
     <section class="page-heading">
       <div>
         <div class="eyebrow">BANCADA DE CONTROLE</div>
         <h1>Comparação de controladores</h1>
-        <p>Dois painéis com a mesma condição inicial e pista de tamanho fixo. Escolha Fuzzy, PID ou Manual em cada um, aplique perturbações e pare quando quiser.</p>
+        <p>Dois painéis com a mesma condição inicial e pista de tamanho fixo. Escolha Fuzzy, PID, Manual ou Rede Neural em cada um, aplique perturbações e pare quando quiser.</p>
       </div>
       <div class="env-tag">ENVIRONMENT <strong>CartPole (contínuo)</strong></div>
     </section>
@@ -61,6 +62,7 @@
               <option value="fuzzy">Fuzzy</option>
               <option value="pid">PID</option>
               <option value="manual">Manual</option>
+              <option value="nn">Rede Neural</option>
             </select>
           </div>
           <div class="card-actions">
@@ -112,6 +114,11 @@
               <button class="btn btn-secondary hold" data-dir="1">Empurrar ▶</button>
             </div>
           </div>
+          <div class="param-block" data-for="nn">
+            <p class="nn-panel-info" id="aNnInfo">Rede não treinada</p>
+            <p class="nn-warning" id="aNnWarn" hidden></p>
+            <p class="help-text">A cada 0,02 s a rede escolhe empurrar para a esquerda ou para a direita, usando os melhores pesos do treino. Treine ou carregue uma rede na seção Rede neural, abaixo.</p>
+          </div>
         </div>
       </article>
 
@@ -123,6 +130,7 @@
               <option value="fuzzy">Fuzzy</option>
               <option value="pid" selected>PID</option>
               <option value="manual">Manual</option>
+              <option value="nn">Rede Neural</option>
             </select>
           </div>
           <div class="card-actions">
@@ -174,6 +182,11 @@
               <button class="btn btn-secondary hold" data-dir="1">Empurrar ▶</button>
             </div>
           </div>
+          <div class="param-block" data-for="nn">
+            <p class="nn-panel-info" id="bNnInfo">Rede não treinada</p>
+            <p class="nn-warning" id="bNnWarn" hidden></p>
+            <p class="help-text">A cada 0,02 s a rede escolhe empurrar para a esquerda ou para a direita, usando os melhores pesos do treino. Treine ou carregue uma rede na seção Rede neural, abaixo.</p>
+          </div>
         </div>
       </article>
     </section>
@@ -209,6 +222,23 @@
           <div class="gain-field"><label for="autoInterval">Intervalo <output id="autoIntervalOut">3,0 s</output></label><input id="autoInterval" type="range" min="0.5" max="15" step="0.5" value="3"></div>
           <p class="help-text">Usa o tipo, a intensidade e a duração da perturbação manual. O momento de cada perturbação aparece como linha vermelha no gráfico.</p>
           <div id="eventLog" class="event-log"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel nn-panel" id="nnSection">
+      <div class="section-heading"><div><div class="eyebrow">REDE NEURAL (DQN)</div><h2>Controle aprendido por tentativa e erro</h2></div><span id="nnState" class="unit">sem rede</span></div>
+      <div class="nn-grid">
+        <div class="physical-group"><h3>Rede carregada</h3><div id="nnInfo" class="nn-info">Nenhuma rede treinada ainda.</div></div>
+        <div class="physical-group"><h3>Ações</h3>
+          <div class="nn-actions">
+            <button id="nnOpenTrain" class="btn btn-primary">Abrir tela de treinamento</button>
+            <a id="nnDownload" class="btn btn-secondary" href="/nn/download" download>Baixar rede</a>
+            <button id="nnUpload" class="btn btn-secondary">Carregar rede</button>
+            <button id="nnReset" class="btn btn-danger">Zerar rede</button>
+            <input id="nnFile" type="file" accept=".npz" hidden>
+          </div>
+          <p id="nnMessage" class="help-text">A rede fica salva neste computador e volta ao abrir o programa. Use Baixar e Carregar para guardar redes com 500, 1000 ou 1500 treinamentos.</p>
         </div>
       </div>
     </section>
@@ -273,8 +303,44 @@
       </table>
     </section>
 
-    <footer>CartPole Control Lab <span>·</span> <span id="versionTag">0.3.3</span> <span>·</span> Equações do CartPoleEnv do Gymnasium, com força externa e sem fim de episódio</footer>
+  </div>
+
+  <div id="trainView" hidden>
+    <section class="page-heading">
+      <div>
+        <div class="eyebrow">TREINAMENTO DA REDE NEURAL</div>
+        <h1>16 simulações aprendendo ao mesmo tempo</h1>
+        <p>Cada carrinho é uma partida. Quando o pêndulo passa de 12° ou o carrinho chega ao fim da pista, a partida acaba e recomeça. A rede aprende com todas.</p>
+      </div>
+      <button id="trainBack" class="btn btn-secondary">← Voltar à bancada</button>
+    </section>
+    <section class="panel toolbar">
+      <div class="toolbar-control"><label for="trainEpisodes">Nº de treinamentos</label><input id="trainEpisodes" class="num-input" type="number" min="1" max="20000" step="1" value="500"></div>
+      <label class="check"><input id="trainDisturb" type="checkbox" checked> Treinar com perturbação</label>
+      <label class="check"><input id="trainRandomize" type="checkbox"> Variar a planta (±20%)</label>
+      <div class="toolbar-control"><label for="trainSpeed">Velocidade</label>
+        <select id="trainSpeed"><option value="1">1× · tempo real</option><option value="4">4×</option><option value="max" selected>Máximo</option></select>
+      </div>
+      <div class="button-group"><button id="trainStart" class="btn btn-primary">▶ Treinar</button><button id="trainCancel" class="btn btn-danger" disabled>■ Cancelar</button></div>
+    </section>
+    <section class="panel train-progress-panel">
+      <div class="train-progress-head"><strong id="trainProgressText">Pronto para treinar</strong><span id="trainTotal" class="unit"></span></div>
+      <div class="progress train-progress"><i id="trainProgress"></i></div>
+    </section>
+    <div class="train-grid">
+      <section class="panel train-canvas-panel">
+        <div class="section-heading"><div><div class="eyebrow">SIMULAÇÕES</div><h2>Partidas em andamento</h2></div><span class="unit">vermelho = a partida acabou</span></div>
+        <canvas id="trainGrid" width="960" height="640"></canvas>
+      </section>
+      <section class="panel train-canvas-panel">
+        <div class="section-heading"><div><div class="eyebrow">APRENDIZADO</div><h2>Tempo médio em pé</h2></div><span class="unit">média das últimas 20 partidas · máx. 10 s</span></div>
+        <canvas id="trainCurve" width="640" height="640"></canvas>
+      </section>
+    </div>
+  </div>
+
+    <footer>CartPole Control Lab <span>·</span> <span id="versionTag">0.4.0</span> <span>·</span> Equações do CartPoleEnv do Gymnasium, com força externa e sem fim de episódio</footer>
   </main>
-  <script src="/static/app.js?v=0.3.3"></script>
+  <script src="/static/app.js?v=0.4.0"></script>
 </body>
 </html>

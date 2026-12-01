@@ -228,8 +228,8 @@ class DQNAgent:
         try:
             npz = np.load(io.BytesIO(data), allow_pickle=False)
             files = set(npz.files)
-        except Exception as exc:  # zip inválido, cabeçalho errado etc.
-            raise ValueError(f"arquivo de rede inválido: {exc}") from None
+        except Exception:  # zip inválido, cabeçalho errado, objeto serializado etc.
+            raise ValueError("arquivo de rede inválido: não é um arquivo de rede do CartPole Control Lab (.npz)") from None
         required = {"format_version", "transitions", "episodes", "best_score", "meta"}
         required |= {"online_" + n for n in PARAM_NAMES}
         missing = required - files
