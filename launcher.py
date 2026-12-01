@@ -49,7 +49,7 @@ def main() -> None:
 
     print("=" * 58)
     print("  CARTPOLE CONTROL LAB")
-    print("  Simulação local: Fuzzy, PID e controle manual")
+    print("  Simulação local: Fuzzy, PID, Rede Neural e controle manual")
     print("=" * 58)
     print(f"Endereço: {url}")
     print("Mantenha esta janela aberta enquanto utilizar a simulação.")
