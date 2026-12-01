@@ -32,7 +32,7 @@ Ambiente escolhido: **CartPole** do [Gymnasium](https://gymnasium.farama.org/env
 - número de quedas e de saídas da pista;
 - deslocamento máximo do carrinho.
 
-**Próximos passos (até o fim da disciplina):** controlador por **rede neural**, treinado com os dados dos controladores atuais, comparado nas mesmas métricas.
+**Próximos passos (até o fim da disciplina):** controlador por **rede neural**, que aprende sozinho por reforço (DQN, tentativa e erro), sem usar dados dos controladores atuais, comparado nas mesmas métricas. Implementado na versão 0.4.0.
 
 ## Como executar
 

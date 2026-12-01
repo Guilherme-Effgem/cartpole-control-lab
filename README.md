@@ -53,7 +53,7 @@ Com o atuador padrão de 10 N, os controladores padrão aguentam cerca de 20 N �
 
 ## Controladores
 
-Os dois controladores automáticos aplicam ±força do atuador (bang-bang, como no CartPole-v1). O manual também permite força zero.
+Os controladores automáticos (PID, Fuzzy e Rede Neural) aplicam ±força do atuador (bang-bang, como no CartPole-v1). O manual também permite força zero.
 
 **PID + PD de posição**
 
@@ -73,6 +73,35 @@ O PID mantém o pêndulo em pé; o PD da posição (Kx, Kv) puxa o carrinho de v
 
 Os padrões foram sintonizados por simulação (12 condições iniciais, 60 s, empurrões de 20 N a cada 3 s, pista de 4,8 m): o PID não falhou em nenhuma; o Fuzzy falhou em uma.
 
+**Rede Neural (DQN, 0.4.0)**
+
+A rede aprende sozinha, por tentativa e erro (aprendizado por reforço), sem copiar o PID nem o Fuzzy.
+
+- Rede de 4 entradas (x, ẋ, θ, θ̇) → 64 → 64 → 2 saídas: a "nota" (valor Q) de empurrar para a esquerda e para a direita. Ela escolhe a maior.
+- DQN com memória de jogadas, rede-alvo e alvo Double DQN, tudo em numpy (sem PyTorch: o executável continua pequeno).
+- Cada **treinamento** é uma partida: acaba quando o pêndulo passa de 12°, o carrinho chega ao fim da pista ou completa 10 s. Recompensa +1 por passo em pé.
+- O treino roda em 16 simulações ao mesmo tempo, com empurrões aleatórios de ±20 N no carrinho (desligáveis) e, como opção, massas, comprimento e força variando ±20% a cada partida.
+- A cada 25 partidas a rede é avaliada sem exploração, nas mesmas condições do treino (com os mesmos empurrões em toda avaliação, se o treino for com perturbação); o Play usa os **melhores** pesos já vistos, e o treino continua dos últimos.
+- Com a física padrão, 500 treinamentos levam cerca de 30 s e chegam a segurar o pêndulo os 10 s da avaliação.
+
+Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
+
+- **Abrir tela de treinamento**: nº de treinamentos (ex.: 500), perturbação, variar a planta, velocidade (1× tempo real, 4×, Máximo), barra de progresso, grade com as 16 simulações e curva do tempo médio em pé. Durante o treino os painéis A e B ficam pausados. Treinar de novo soma aos treinamentos anteriores.
+- **Baixar rede** / **Carregar rede**: arquivo `.npz` (pesos, nº de treinamentos, data e planta do treino). Serve para levar redes de 500, 1000 ou 1500 treinamentos prontas. A pasta [`demos/`](demos/) tem três redes de exemplo.
+- **Zerar rede**: recomeça do zero.
+- A rede atual fica salva em `%APPDATA%\CartPoleControlLab\rede_dqn.npz` (Windows) ou `~/.cartpole-control-lab/rede_dqn.npz` e volta ao abrir o programa.
+- Se a planta atual (massas, comprimento, força, gravidade) for diferente da planta do treino, o painel avisa: a rede só conhece o que treinou.
+
+Redes de demonstração em `demos/` (física padrão, treino com perturbação, um treino contínuo salvo em 500, 1000 e 1500). Avaliação em 50 partidas de até 10 s com fim em 12°:
+
+| Rede | Sem perturbação | Com empurrões de ±20 N |
+|---|---|---|
+| `rede_500.npz` | 9,8 s (98% chegam a 10 s) | 4,3 s (14%) |
+| `rede_1000.npz` | 9,8 s (98%) | 4,3 s (14%) |
+| `rede_1500.npz` | 10,0 s (100%) | 4,2 s (12%) |
+
+A rede converge por volta de 500 treinamentos: depois disso nenhuma versão nova superou a guardada de 500 até 1000. Com empurrões de 20 N e atuador de 10 N, muitas partidas passam de 12° por limite físico, não por falta de treino (na bancada a queda é só em 90°).
+
 ## Métricas
 
 Por painel, desde o último reinício: tempo, quedas, saídas de pista, RMS e máximo do ângulo, percentual do tempo dentro de ±12° (limite clássico do CartPole-v1) e posição atual e máxima do carrinho.
@@ -81,10 +110,23 @@ Por painel, desde o último reinício: tempo, quedas, saídas de pista, RMS e m�
 
 Em Windows 10/11 64 bits: `build_windows.bat` (precisa do Python 3.12 com o launcher `py`), ou os comandos com `uv` em [`INSTRUCOES_DISTRIBUICAO.md`](INSTRUCOES_DISTRIBUICAO.md). O resultado é um único arquivo, `dist\CartPoleControlLab.exe`.
 
+## Testes
+
+```bash
+pip install -r requirements-dev.txt
+pytest -m "not slow"      # ~20 s
+pytest -m slow -s         # treino completo de 500 partidas
+```
+
 ## Estrutura
 
 ```text
-backend/app.py            física, controladores e servidor (FastAPI + websocket /ws)
+backend/app.py            controladores e servidor (FastAPI + websocket /ws, rotas /nn/download e /nn/upload)
+backend/physics.py        física do CartPole (equações do Gymnasium + força externa)
+backend/dqn.py            rede neural, Adam, memória de jogadas e agente DQN (numpy)
+backend/trainer.py        16 simulações de treino e treinador em segundo plano
+tests/                    testes (pytest)
+demos/                    redes treinadas de exemplo (.npz)
 frontend/                 interface (HTML, CSS e JavaScript puros)
 launcher.py               ponto de entrada do executável: sobe o servidor e abre o navegador
 CartPoleControlLab.spec   configuração do PyInstaller

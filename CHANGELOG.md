@@ -1,5 +1,28 @@
 # Histórico de mudanças
 
+## 0.4.0
+
+- Controlador **Rede Neural** (DQN em numpy): aprende sozinho por tentativa e erro, sem copiar PID ou Fuzzy.
+- Tela de treinamento: 16 simulações em paralelo, barra de progresso, curva de aprendizado, velocidade 1×/4×/Máximo, perturbação no treino (ligada por padrão) e opção de variar a planta ±20%.
+- Baixar, carregar e zerar a rede; a rede atual fica salva e volta ao abrir. Aviso quando a planta difere da planta do treino.
+- Painéis pausam durante o treino.
+- Redes de demonstração em `demos/` (500, 1000 e 1500 treinamentos).
+- Testes automatizados (`pytest`).
+
+Protocolo novo do websocket:
+
+| Comando | Campos | Efeito |
+|---|---|---|
+| `train` | `episodes` (1 a 20000), `disturb` (padrão true), `randomize` (padrão false) | Inicia o treino; pausa os painéis |
+| `train_cancel` | | Interrompe e mantém o que aprendeu |
+| `train_speed` | `value`: `1`, `4` ou `"max"` | Velocidade do treino |
+| `nn_reset` | | Zera a rede |
+| `controller` | `type: "nn"` | Painel controlado pela rede |
+
+A mensagem `state` ganhou `training` (`running`, `done`, `total`, `speed`, `envs` com 16 × `[x, θ, acabou]`, `curve`, `episodes_total`, `best_score`, `trained`, `meta`) e `nn` (`trained`, `episodes`, `meta`, `plant_mismatch`).
+
+Rotas HTTP: `GET /nn/download` (arquivo `rede_<n>.npz`; 404 sem rede) e `POST /nn/upload` (corpo = arquivo; 400 inválido, 409 durante treino, 413 acima de 5 MB).
+
 ## 0.3.3
 
 - Perturbação pelas setas ← / → e botões ◀ ▶ na barra de cima. Manual do painel B passou para J / L.

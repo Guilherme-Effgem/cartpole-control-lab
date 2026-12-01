@@ -20,6 +20,9 @@ for distribution in ["gymnasium", "numpy", "fastapi", "uvicorn", "websockets"]:
 
 hiddenimports = [
     "backend.app",
+    "backend.physics",
+    "backend.dqn",
+    "backend.trainer",
     "gymnasium.envs.classic_control.cartpole",
 ]
 # uvicorn escolhe loop/protocolos por nome em tempo de execução.

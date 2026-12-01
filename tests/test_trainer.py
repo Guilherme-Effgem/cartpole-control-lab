@@ -191,3 +191,32 @@ def test_learns_to_balance(tmp_path):
     print(f"\n500 partidas: {elapsed:.1f} s, média {score:.1f} passos")
     assert score >= 450
     assert elapsed <= 120
+
+
+def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
+    import backend.trainer as trainer_module
+    calls = []
+    real = trainer_module.evaluate
+
+    def spy(agent, plant, track_half, episodes=5, seed=0, disturb=False):
+        calls.append((episodes, seed, disturb))
+        return real(agent, plant, track_half, episodes, seed, disturb)
+
+    monkeypatch.setattr(trainer_module, "evaluate", spy)
+    t = Trainer(tmp_path)
+    t.start(60, PLANT, TRACK_HALF, disturb=True); t.wait(60)
+    t.start(30, PLANT, TRACK_HALF, disturb=False); t.wait(60)
+    assert calls, "avaliação não rodou"
+    first = [c for c in calls[:3]]
+    assert all(c[2] is True for c in first)
+    assert calls[-1][2] is False
+    assert len({c[1] for c in calls}) == 1  # mesma sequência de empurrões em toda avaliação
+    assert all(c[0] == trainer_module.EVAL_EPISODES for c in calls)
+
+
+def test_evaluate_with_disturbance_differs():
+    from backend.dqn import DQNAgent
+    agent = DQNAgent(seed=1)
+    calm = evaluate(agent, PLANT, TRACK_HALF, episodes=16, seed=0, disturb=False)
+    pushed = evaluate(agent, PLANT, TRACK_HALF, episodes=16, seed=0, disturb=True)
+    assert calm != pushed or calm < 20

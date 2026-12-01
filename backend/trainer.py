@@ -91,9 +91,10 @@ class VecCartPole:
         return next_states, rewards, terminated, finished, lengths
 
 
-def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int = 0) -> float:
-    """Média de passos (máx. 500) com a rede online, sem exploração e sem perturbação."""
-    vec = VecCartPole(episodes, plant, track_half, False, False, np.random.default_rng(seed))
+def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int = 0,
+             disturb: bool = False) -> float:
+    """Média de passos (máx. 500) com a rede online, sem exploração."""
+    vec = VecCartPole(episodes, plant, track_half, disturb, False, np.random.default_rng(seed))
     done = np.zeros(episodes, dtype=bool)
     lengths = np.zeros(episodes)
     while not done.all():
@@ -110,7 +111,8 @@ def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int
 # ---------------------------------------------------------------------------
 
 EVAL_EVERY = 25
-EVAL_EPISODES = 5
+EVAL_EPISODES = 16
+EVAL_SEED = 0  # mesma sequência de empurrões em toda avaliação: comparação justa entre versões
 MAX_EPISODES = 20_000
 SPEEDS = {1: 50.0, 4: 200.0, "max": None}  # passos de lote por segundo
 FILE_NAME = "rede_dqn.npz"
@@ -246,9 +248,11 @@ class Trainer:
         except OSError:
             pass
 
-    def _evaluate_best(self, base: dict, track_half: float):
+    def _evaluate_best(self, base: dict, track_half: float, disturb: bool):
+        # Avalia nas mesmas condições do treino: sem perturbação todas as versões boas
+        # empatam em 10 s e a escolhida seria só a mais nova, não a mais robusta.
         agent = self.agent
-        score = evaluate(agent, base, track_half, EVAL_EPISODES, seed=agent.episodes)
+        score = evaluate(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, disturb)
         best = agent.online.clone()
         with self.lock:
             if agent.best is None or score >= agent.best_score:
@@ -282,7 +286,7 @@ class Trainer:
                         self._curve.append(round(float(np.mean(recent)), 3))
                         del self._curve[:-200]
                 if done >= next_eval:
-                    self._evaluate_best(base, track_half)
+                    self._evaluate_best(base, track_half, disturb)
                     next_eval += EVAL_EVERY
                 rate = SPEEDS.get(self.speed)
                 if rate:
@@ -293,7 +297,7 @@ class Trainer:
                     time.sleep(0)
                 last = time.perf_counter()
             if done > 0 and done % EVAL_EVERY:
-                self._evaluate_best(base, track_half)
+                self._evaluate_best(base, track_half, disturb)
             with self.lock:
                 agent.meta = {"plant": base, "disturb": disturb, "randomize": randomize,
                               "date": datetime.now().isoformat(timespec="seconds")}
