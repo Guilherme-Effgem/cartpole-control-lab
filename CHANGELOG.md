@@ -1,5 +1,10 @@
 # Histórico de mudanças
 
+## 0.4.1
+
+- Tela de treinamento: tempo estimado antes de treinar (pelo ritmo medido no último treino), tempo decorrido e quanto falta durante o treino, duração do último treino.
+- Correções da revisão: arquivo de rede corrompido ou malformado é recusado com mensagem; erro no treino aparece na tela; recarregar a aba no meio do treino abre a tela de treinamento.
+
 ## 0.4.0
 
 - Controlador **Rede Neural** (DQN em numpy): aprende sozinho por tentativa e erro, sem copiar PID ou Fuzzy.
