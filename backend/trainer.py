@@ -129,17 +129,20 @@ def default_data_dir() -> Path:
 
 def plant_mismatch(config: dict, meta: dict) -> bool:
     """Planta atual fora da planta do treino (1%; ±20% a mais se treinou variando a planta)."""
-    plant = (meta or {}).get("plant")
-    if not plant:
+    plant = (meta or {}).get("plant") if isinstance(meta, dict) else None
+    if not isinstance(plant, dict):
         return False
-    band = RANDOMIZE if meta.get("randomize") else 0.0
-    for k in PLANT_KEYS:
-        if k not in plant or k not in config:
-            continue
-        ref = float(plant[k])
-        tol = 0.01 + (band if k != "gravity" else 0.0)
-        if abs(float(config[k]) - ref) > tol * abs(ref) + 1e-12:
-            return True
+    band = RANDOMIZE if meta.get("randomize") is True else 0.0
+    try:
+        for k in PLANT_KEYS:
+            if k not in plant or k not in config:
+                continue
+            ref = float(plant[k])
+            tol = 0.01 + (band if k != "gravity" else 0.0)
+            if abs(float(config[k]) - ref) > tol * abs(ref) + 1e-12:
+                return True
+    except (TypeError, ValueError):
+        return False  # chamado a 50 Hz: metadado estranho não pode derrubar a tela
     return False
 
 
@@ -162,7 +165,7 @@ class Trainer:
         if path.exists():
             try:
                 self.agent = DQNAgent.from_bytes(path.read_bytes())
-            except (OSError, ValueError):
+            except Exception:  # arquivo salvo ilegível: começa do zero em vez de não abrir
                 pass
 
     # -- comandos -------------------------------------------------------------
@@ -273,6 +276,15 @@ class Trainer:
         next_eval = EVAL_EVERY
         last = time.perf_counter()
         try:
+            if agent.best is not None:
+                # A nota do melhor antigo foi medida em outra planta/condição: julga de novo
+                # nas condições deste treino, senão o Play pode ficar preso na rede antiga.
+                old = agent.online.clone()
+                agent.online.copy_from(agent.best)
+                with self.lock:
+                    agent.best = None
+                self._evaluate_best(base, track_half, disturb)
+                agent.online.copy_from(old)
             while done < total and not self._cancel.is_set():
                 states = vec.states
                 actions = agent.act_batch(states)

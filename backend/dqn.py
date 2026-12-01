@@ -235,8 +235,6 @@ class DQNAgent:
         missing = required - files
         if missing:
             raise ValueError(f"arquivo de rede inválido: faltam {sorted(missing)}")
-        if int(npz["format_version"]) != FORMAT_VERSION:
-            raise ValueError("arquivo de rede inválido: versão de formato desconhecida")
         agent = cls()
         expected = [p.shape for p in agent.online.params]
 
@@ -248,20 +246,59 @@ class DQNAgent:
                 raise ValueError("arquivo de rede inválido: valores não finitos")
             return params
 
-        online = read("online_")
-        best = read("best_") if all(("best_" + n) in files for n in PARAM_NAMES) else None
+        def scalar(name: str) -> float:
+            value = np.asarray(npz[name])
+            if value.shape != ():
+                raise ValueError(f"arquivo de rede inválido: campo {name} malformado")
+            return value.item()
+
+        # O .npz é lido sob demanda: membro corrompido (CRC) só estoura aqui dentro.
         try:
-            meta = json.loads(str(npz["meta"]))
-            transitions, episodes = int(npz["transitions"]), int(npz["episodes"])
-            best_score = float(npz["best_score"])
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f"arquivo de rede inválido: {exc}") from None
+            if int(scalar("format_version")) != FORMAT_VERSION:
+                raise ValueError("arquivo de rede inválido: versão de formato desconhecida")
+            online = read("online_")
+            best = read("best_") if all(("best_" + n) in files for n in PARAM_NAMES) else None
+            meta = json.loads(str(scalar("meta")))
+            transitions, episodes = int(scalar("transitions")), int(scalar("episodes"))
+            best_score = float(scalar("best_score"))
+        except ValueError:
+            raise
+        except Exception:
+            raise ValueError("arquivo de rede inválido: dados corrompidos ou em formato inesperado") from None
         agent.online.copy_from(_net_from(online))
         agent.target.copy_from(agent.online)
         agent.best = _net_from(best) if best is not None else None
-        agent.transitions, agent.episodes, agent.best_score = transitions, episodes, best_score
-        agent.meta = meta if isinstance(meta, dict) else {}
+        agent.transitions, agent.episodes = max(0, transitions), max(0, episodes)
+        agent.best_score = best_score if np.isfinite(best_score) else 0.0
+        agent.meta = clean_meta(meta)
         return agent
+
+
+def clean_meta(meta) -> dict:
+    """Só passa o que a tela sabe mostrar: planta com números finitos, flags booleanas, data ISO."""
+    from datetime import datetime
+
+    from backend.physics import PLANT_KEYS
+
+    if not isinstance(meta, dict):
+        return {}
+    clean: dict = {}
+    plant = meta.get("plant")
+    if isinstance(plant, dict) and all(
+            isinstance(plant.get(k), (int, float)) and not isinstance(plant.get(k), bool)
+            and np.isfinite(plant[k]) for k in PLANT_KEYS):
+        clean["plant"] = {k: float(plant[k]) for k in PLANT_KEYS}
+    for flag in ("disturb", "randomize"):
+        if isinstance(meta.get(flag), bool):
+            clean[flag] = meta[flag]
+    date = meta.get("date")
+    if isinstance(date, str):
+        try:
+            datetime.fromisoformat(date)
+            clean["date"] = date
+        except ValueError:
+            pass
+    return clean
 
 
 def _net_from(params: list[np.ndarray]) -> QNetwork:

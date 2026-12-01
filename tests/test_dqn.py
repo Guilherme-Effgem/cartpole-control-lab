@@ -97,7 +97,8 @@ def test_bytes_roundtrip():
     agent.episodes, agent.transitions, agent.best_score = 500, 12345, 480.0
     agent.best = agent.online.clone()
     agent.best.params[0] += 0.5
-    agent.meta = {"plant": {"cart_mass": 1.0}, "disturb": True}
+    agent.meta = {"plant": {"cart_mass": 1.0, "pole_mass": 0.1, "pole_length": 1.0,
+                            "force_mag": 10.0, "gravity": 9.8}, "disturb": True}
     copy = DQNAgent.from_bytes(agent.to_bytes())
     x = np.random.default_rng(9).normal(size=(10, 4))
     np.testing.assert_array_equal(copy.online.forward(x), agent.online.forward(x))

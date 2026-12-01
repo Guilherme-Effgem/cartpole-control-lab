@@ -222,3 +222,14 @@ def test_evaluate_with_disturbance_differs():
     calm = evaluate(agent, PLANT, TRACK_HALF, episodes=16, seed=0, disturb=False)
     pushed = evaluate(agent, PLANT, TRACK_HALF, episodes=16, seed=0, disturb=True)
     assert calm != pushed or calm < 20
+
+
+def test_old_best_is_rejudged_under_new_conditions(tmp_path):
+    # A nota do melhor antigo foi medida em outra planta/condição: não pode valer para o treino novo.
+    t = Trainer(tmp_path)
+    t.start(32, PLANT, TRACK_HALF, disturb=False); t.wait(60)
+    t.agent.best_score = 1e9  # nota antiga impossível de bater
+    old_best = t.agent.best
+    t.start(25, dict(PLANT, cart_mass=2.0), TRACK_HALF, disturb=False); t.wait(60)
+    assert t.agent.best_score <= 500
+    assert t.agent.best is not old_best
