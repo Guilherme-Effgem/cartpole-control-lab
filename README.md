@@ -79,11 +79,11 @@ A rede aprende sozinha, por tentativa e erro (aprendizado por reforço), sem cop
 
 - Rede de 4 entradas (x, ẋ, θ, θ̇) → 64 → 64 → 2 saídas: a "nota" (valor Q) de empurrar para a esquerda e para a direita. Ela escolhe a maior.
 - DQN com memória de jogadas, rede-alvo e alvo Double DQN, tudo em numpy (sem PyTorch: o executável continua pequeno).
-- Cada **treinamento** é uma partida: acaba quando o pêndulo cai (90°, igual à bancada), o carrinho chega ao fim da pista ou completa 10 s. Recompensa por passo = cos θ: 1 com o pêndulo em pé, perto de 0 quase deitado. Assim a rede vê o pêndulo inclinado depois de um empurrão e aprende a trazê-lo de volta.
+- Cada **treinamento** é uma partida: acaba quando o pêndulo cai (90°, igual à bancada), o carrinho chega ao fim da pista ou completa 10 s. Recompensa por passo = cos θ × (1 − |x| / meia pista): 1 com o pêndulo em pé no centro, menor quanto mais inclinado ou mais longe de 0 m (o setpoint de posição). Assim a rede vê o pêndulo inclinado depois de um empurrão, aprende a trazê-lo de volta e a voltar ao centro da pista.
 - O treino roda em 16 simulações ao mesmo tempo, com empurrões aleatórios de ±20 N no carrinho (desligáveis) e, como opção, massas, comprimento e força variando ±20% a cada partida.
 - O alvo do aprendizado fica limitado à faixa possível (0 a 100): sem isso, os valores da rede divergiam e ela desaprendia.
-- A cada 25 partidas a rede é avaliada sem exploração: metade em partidas calmas de 10 s e, quando o treino é com perturbação, metade com empurrões em partidas de 30 s (sempre a mesma sequência de empurrões, para comparar versões de forma justa). O Play usa os **melhores** pesos já vistos (nota de 0 a 100 na tela), e o treino continua dos últimos.
-- Com a física padrão, 500 treinamentos levam cerca de 1 min; 1500, cerca de 4 min.
+- A cada 25 partidas a rede é avaliada sem exploração pela recompensa acumulada (em pé e no centro): metade em partidas calmas de 10 s e, quando o treino é com perturbação, metade com empurrões em partidas de 30 s (sempre a mesma sequência de empurrões, para comparar versões de forma justa). O Play usa os **melhores** pesos já vistos (nota de 0 a 100 na tela), e o treino continua dos últimos.
+- Com a física padrão, 500 treinamentos levam cerca de 2 min; 1500, cerca de 6 min (a tela mostra a estimativa).
 
 Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
 
@@ -95,14 +95,14 @@ Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
 
 Redes de demonstração em `demos/` (física padrão, treino com perturbação, um treino contínuo salvo em 500, 1000 e 1500). Avaliação como na bancada: 30 partidas de até 30 s, queda em 90°:
 
-| Rede | Sem perturbação | Com empurrões de ±20 N (a cada ~3 s) |
-|---|---|---|
-| `rede_500.npz` | 30,0 s (100% chegam a 30 s) | 12,7 s (13%) |
-| `rede_1000.npz` | 30,0 s (100%) | 22,9 s (47%) |
-| `rede_1500.npz` | 30,0 s (100%) | 22,9 s (47%) |
-| PID padrão, para comparar | 30,0 s | 24,8 s |
+| Rede | Sem perturbação | Distância do centro (calmo) | Com empurrões de ±20 N (a cada ~3 s) |
+|---|---|---|---|
+| `rede_500.npz` | 30,0 s (100% chegam a 30 s) | 0,10 m | 19,5 s (33%) |
+| `rede_1000.npz` | 30,0 s (100%) | 0,07 m | 23,1 s (47%) |
+| `rede_1500.npz` | 30,0 s (100%) | 0,07 m | 23,1 s (47%) |
+| PID padrão, para comparar | 30,0 s | 0,06 m | 24,8 s |
 
-Em seis treinos independentes, com 1500 partidas a rede ficou entre 17,8 e 22,9 s com empurrões (média ~20,7 s). Até a 0.4.1 a partida de treino acabava em 12°: a rede nunca via o pêndulo inclinado, não aprendia a se recuperar e caía a cada empurrão (7,2 s). Redes salvas pela 0.4.x não carregam na 0.5.0 (a entrada da rede mudou): treine de novo ou use as de `demos/`.
+Em quatro treinos independentes com o termo de posição, a rede terminou a 0,01 a 0,11 m do centro e ficou 20,4 a 23,3 s em pé com empurrões. Na 0.5.0, sem o termo de posição, ela equilibrava parada a até ±1 m do centro. Até a 0.4.1 a partida de treino acabava em 12°: a rede nunca via o pêndulo inclinado, não aprendia a se recuperar e caía a cada empurrão (7,2 s). Redes salvas pela 0.4.x não carregam na 0.5.0 (a entrada da rede mudou): treine de novo ou use as de `demos/`.
 
 ## Métricas
 
@@ -117,7 +117,7 @@ Em Windows 10/11 64 bits: `build_windows.bat` (precisa do Python 3.12 com o laun
 ```bash
 pip install -r requirements-dev.txt
 pytest -m "not slow"      # ~20 s
-pytest -m slow -s         # treino de 1000 partidas (~2 min) e avaliação com empurrões
+pytest -m slow -s         # treino de 1000 partidas (~4,5 min): empurrões e centro da pista
 ```
 
 ## Estrutura

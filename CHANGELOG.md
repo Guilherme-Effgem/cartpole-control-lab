@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 0.5.1
+
+- **A rede volta ao centro da pista (0 m é o setpoint).** Na 0.5.0 a recompensa só olhava o ângulo e a rede equilibrava parada a até ±1 m; agora a recompensa é cos θ × (1 − |x| / meia pista) e o carrinho termina a 0,01–0,11 m do centro (PID: 0,06 m), sem perder a recuperação de empurrões (20–23 s de 30).
+- Melhores pesos escolhidos pela recompensa acumulada (em pé e no centro), não só pelo tempo em pé.
+- Redes de exemplo novas. Redes da 0.5.0 continuam carregando, mas foram treinadas sem o termo de posição.
+
 ## 0.5.0
 
 - **A rede aprende a se recuperar de empurrões.** Na bancada, com empurrões de 20 N, passou de 7,2 s para ~20 s de 30 (PID: 24,8 s), e melhora com mais treino.

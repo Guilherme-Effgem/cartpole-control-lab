@@ -87,8 +87,13 @@ class VecCartPole:
         self.steps += 1
         finished = terminated | (self.steps >= self.max_steps)
         lengths = self.steps.copy()
-        # Mais pontos quanto mais em pé: com +1 fixo, ficar torto valia o mesmo que ficar reto.
-        rewards = np.clip(np.cos(next_states[:, 2]), 0.0, 1.0)
+        # Mais pontos quanto mais em pé (cos θ) E quanto mais perto do centro (0 m é o setpoint).
+        # Só com cos θ a rede equilibrava parada em ±1 m: ficar em pé longe do centro valia igual.
+        # Termo linear: puxa para o centro com a mesma força a qualquer distância (o quadrático
+        # quase não diferenciava 0,3 m de 0 m e o carrinho parava a ~0,3 m).
+        upright = np.clip(np.cos(next_states[:, 2]), 0.0, 1.0)
+        centered = 1.0 - np.minimum(1.0, np.abs(next_states[:, 0]) / self.track_half)
+        rewards = upright * centered
         self.fallen_flash = terminated.copy()
         for i in np.flatnonzero(finished):
             self.reset_env(i)
@@ -108,6 +113,21 @@ def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int
         lengths[newly] = steps[newly]
         done |= finished
     return float(lengths.mean())
+
+
+def evaluate_return(agent, plant: dict, track_half: float, episodes: int = 5, seed: int = 0,
+                    disturb: bool = False, steps: int | None = None) -> float:
+    """Recompensa média por passo (0 a 1) no horizonte inteiro: junta tempo em pé, ângulo e
+    distância do centro. Partida que cai antes do fim conta zero no tempo que faltou."""
+    steps = int(steps) if steps else MAX_STEPS
+    vec = VecCartPole(episodes, plant, track_half, disturb, False, np.random.default_rng(seed), steps)
+    total = np.zeros(episodes)
+    done = np.zeros(episodes, dtype=bool)
+    while not done.all():
+        _, rewards, _, finished, _ = vec.step(agent.act_batch(vec.states, explore=False))
+        total += np.where(done, 0.0, rewards)
+        done |= finished
+    return float(total.mean()) / steps
 
 
 # ---------------------------------------------------------------------------
@@ -303,12 +323,11 @@ class Trainer:
             # fração com empurrões em partidas de 30 s (como a bancada). Com empurrões em só 10 s,
             # quase toda versão empatava e a mais robusta não era escolhida.
             half = EVAL_EPISODES // 2
-            calm = evaluate(agent, base, track_half, half, EVAL_SEED, False) / MAX_STEPS
-            pushed = evaluate(agent, base, track_half, half, EVAL_SEED, True,
-                              EVAL_PUSHED_STEPS) / EVAL_PUSHED_STEPS
+            calm = evaluate_return(agent, base, track_half, half, EVAL_SEED, False)
+            pushed = evaluate_return(agent, base, track_half, half, EVAL_SEED, True, EVAL_PUSHED_STEPS)
             score = MAX_STEPS * 0.5 * (calm + pushed)
         else:
-            score = evaluate(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, False)
+            score = MAX_STEPS * evaluate_return(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, False)
         best = agent.online.clone()
         with self.lock:
             if agent.best is None or score >= agent.best_score:

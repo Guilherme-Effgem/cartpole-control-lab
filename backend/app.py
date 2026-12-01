@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.physics import LabCartPole
 from backend.trainer import MAX_EPISODES, Trainer, default_data_dir, plant_mismatch
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 

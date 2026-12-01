@@ -34,8 +34,19 @@ def test_reward_is_higher_when_upright():
     v.set_state(0, [0.0, 0.0, 0.0, 0.0])
     v.set_state(1, [0.0, 0.0, 1.0, 0.0])
     ns, rewards, _, _, _ = v.step(np.array([1, 1]))
-    np.testing.assert_allclose(rewards, np.clip(np.cos(ns[:, 2]), 0.0, 1.0))
+    center = 1.0 - np.minimum(1.0, np.abs(ns[:, 0]) / TRACK_HALF)
+    np.testing.assert_allclose(rewards, np.clip(np.cos(ns[:, 2]), 0.0, 1.0) * center)
     assert rewards[0] > 0.99 and rewards[1] < 0.6
+
+
+def test_reward_is_lower_away_from_center():
+    # 0 m é o setpoint: em pé a meia pista vale metade; sem isso a rede parava em ±1 m.
+    v = vec(n=3, plant=dict(PLANT, gravity=1e-9, force_mag=1e-9))
+    v.set_state(0, [0.0, 0.0, 0.0, 0.0])
+    v.set_state(1, [-TRACK_HALF / 2, 0.0, 0.0, 0.0])
+    v.set_state(2, [TRACK_HALF * 0.9, 0.0, 0.0, 0.0])
+    _, rewards, _, _, _ = v.step(np.array([1, 1, 1]))
+    np.testing.assert_allclose(rewards, [1.0, 0.5, 0.1], atol=1e-6)
 
 
 def test_track_end_terminates():
@@ -50,7 +61,7 @@ def test_truncates_at_500():
     v.set_state(0, [0.0, 0.0, 0.0, 0.0])
     for step in range(1, MAX_STEPS + 1):
         _, rewards, terminated, finished, lengths = v.step(np.array([step % 2]))
-        assert rewards[0] == 1.0
+        assert 0.97 <= rewards[0] <= 1.0  # em pé, a menos de 0,05 m do centro
         if finished[0]:
             break
     assert step == 500 and finished[0] and not terminated[0] and lengths[0] == 500
@@ -211,19 +222,29 @@ def test_learns_to_balance_and_recover(tmp_path):
           f"com empurrões {pushed * 0.02:.1f} s de 30")
     assert calm >= 450
     assert pushed * 0.02 >= 10.0
-    assert elapsed <= 300
+    assert elapsed <= 420  # ~4,5 min medido neste PC
+    # 0 m é o setpoint: nos últimos 5 s de 30 calmos o carrinho fica perto do centro
+    # (medido: 0,01 a 0,11 m; PID 0,06 m; sem o termo de posição: 0,28 a 1,15 m)
+    calm_vec = VecCartPole(10, PLANT, TRACK_HALF, False, False, np.random.default_rng(11), 1500)
+    xs = []
+    for _ in range(1500):
+        xs.append(np.abs(calm_vec.states[:, 0]))
+        calm_vec.step(agent.act_batch(calm_vec.states, explore=False))
+    print(f"|x| médio nos últimos 5 s calmos: {np.mean(xs[-250:]):.2f} m")
+    assert np.mean(xs[-250:]) <= 0.25
 
 
 def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
     import backend.trainer as trainer_module
     calls = []
-    real = trainer_module.evaluate
+    real = trainer_module.evaluate_return
 
     def spy(agent, plant, track_half, episodes=5, seed=0, disturb=False, steps=None):
         calls.append((episodes, seed, disturb, steps))
         return real(agent, plant, track_half, episodes, seed, disturb, steps)
 
-    monkeypatch.setattr(trainer_module, "evaluate", spy)
+    # melhores pesos pela recompensa acumulada (em pé E no centro), não só pelo tempo em pé
+    monkeypatch.setattr(trainer_module, "evaluate_return", spy)
     t = Trainer(tmp_path)
     t.start(60, PLANT, TRACK_HALF, disturb=True); t.wait(60)
     t.start(30, PLANT, TRACK_HALF, disturb=False); t.wait(60)
@@ -265,3 +286,13 @@ def test_evaluate_horizon_can_be_longer_than_training_episode():
     long = evaluate(agent, dict(PLANT, gravity=1e-9, force_mag=1e-9), TRACK_HALF,
                     episodes=2, seed=0, steps=1500)
     assert long == 1500  # sem gravidade nem força, nada cai: vai até o fim do horizonte
+
+
+def test_evaluate_return_prefers_centered_cart():
+    from backend.trainer import evaluate_return
+    from backend.dqn import DQNAgent
+    agent = DQNAgent(seed=0)
+    calm_plant = dict(PLANT, gravity=1e-9, force_mag=1e-9)  # nada se move
+    # sem gravidade e sem força, o estado inicial (±0,05) se mantém: recompensa ~1 por passo
+    r = evaluate_return(agent, calm_plant, TRACK_HALF, episodes=2, seed=0, steps=100)
+    assert 0.95 <= r <= 1.0
