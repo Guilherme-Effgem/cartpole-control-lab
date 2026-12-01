@@ -116,6 +116,9 @@ EVAL_SEED = 0  # mesma sequência de empurrões em toda avaliação: comparaçã
 MAX_EPISODES = 20_000
 SPEEDS = {1: 50.0, 4: 200.0, "max": None}  # passos de lote por segundo
 FILE_NAME = "rede_dqn.npz"
+# Partidas por segundo para a estimativa antes do 1º treino (medido neste PC; depois usa o real).
+DEFAULT_RATES = {"max": 15.0, 4: 15.0, 1: 6.0}
+RATE_WINDOW = 10.0  # s: a estimativa de quanto falta usa o ritmo dos últimos 10 s
 
 
 def default_data_dir() -> Path:
@@ -162,6 +165,10 @@ class Trainer:
         self._envs: list[list] = []
         self._curve: list[float] = []
         self._last_error: str | None = None
+        self._rates: dict = dict(DEFAULT_RATES)
+        self._t_start: float | None = None
+        self._t_end: float | None = None
+        self._samples: deque = deque()
         path = self.data_dir / FILE_NAME
         if path.exists():
             try:
@@ -182,6 +189,9 @@ class Trainer:
             self._curve = []
             self._envs = []
             self._last_error = None
+            self._t_start = time.perf_counter()
+            self._t_end = None
+            self._samples = deque([(self._t_start, 0)])
         base = {k: float(plant[k]) for k in PLANT_KEYS}
         self._thread = threading.Thread(
             target=self._run,
@@ -221,6 +231,21 @@ class Trainer:
             self._curve = []
         self._save()
 
+    def estimate_seconds(self, episodes: int, speed) -> float:
+        """Tempo previsto para treinar `episodes` partidas na velocidade dada."""
+        rate = self._rates.get(speed, self._rates["max"])
+        return float(episodes) / max(rate, 1e-6)
+
+    def _remaining(self, now: float) -> float | None:
+        if not self.running:
+            return None
+        left = self._total - self._done
+        t0, d0 = self._samples[0]
+        t1, d1 = self._samples[-1]
+        if d1 > d0 and t1 - t0 >= 1.0:
+            return left * (t1 - t0) / (d1 - d0)
+        return self.estimate_seconds(left, self.speed)
+
     def wait(self, timeout: float) -> bool:
         thread = self._thread
         if thread is not None:
@@ -242,7 +267,16 @@ class Trainer:
                 "trained": agent.trained,
                 "meta": dict(agent.meta),
                 "last_error": self._last_error,
+                "elapsed": self._elapsed(),
+                "remaining": self._remaining(time.perf_counter()),
+                "rates": {str(k): round(v, 3) for k, v in self._rates.items()},
             }
+
+    def _elapsed(self) -> float:
+        if self._t_start is None:
+            return 0.0
+        end = self._t_end if self._t_end is not None else time.perf_counter()
+        return round(end - self._t_start, 1)
 
     # -- treino ---------------------------------------------------------------
     def _save(self):
@@ -299,9 +333,13 @@ class Trainer:
                 done += len(finished_idx)
                 snapshot = [[round(float(s[0]), 3), round(float(s[2]), 3), bool(f)]
                             for s, f in zip(vec.states, vec.fallen_flash)]
+                now = time.perf_counter()
                 with self.lock:
                     agent.episodes += len(finished_idx)
                     self._done = done
+                    self._samples.append((now, done))
+                    while len(self._samples) > 2 and now - self._samples[0][0] > RATE_WINDOW:
+                        self._samples.popleft()
                     self._envs = snapshot
                     if len(finished_idx):
                         self._curve.append(round(float(np.mean(recent)), 3))
@@ -328,4 +366,8 @@ class Trainer:
         finally:
             with self.lock:
                 self.running = False
+                self._t_end = time.perf_counter()
+                spent = self._t_end - (self._t_start or self._t_end)
+                if self._done > 0 and spent > 0.5:
+                    self._rates[self.speed] = self._done / spent
             self._save()

@@ -315,7 +315,7 @@
       <button id="trainBack" class="btn btn-secondary">← Voltar à bancada</button>
     </section>
     <section class="panel toolbar">
-      <div class="toolbar-control"><label for="trainEpisodes">Nº de treinamentos</label><input id="trainEpisodes" class="num-input" type="number" min="1" max="20000" step="1" value="500"></div>
+      <div class="toolbar-control"><label for="trainEpisodes">Nº de treinamentos</label><input id="trainEpisodes" class="num-input" type="number" min="1" max="20000" step="1" value="500"><span id="trainEstimate" class="unit"></span></div>
       <label class="check"><input id="trainDisturb" type="checkbox" checked> Treinar com perturbação</label>
       <label class="check"><input id="trainRandomize" type="checkbox"> Variar a planta (±20%)</label>
       <div class="toolbar-control"><label for="trainSpeed">Velocidade</label>
@@ -326,6 +326,7 @@
     <section class="panel train-progress-panel">
       <div class="train-progress-head"><strong id="trainProgressText">Pronto para treinar</strong><span id="trainTotal" class="unit"></span></div>
       <div class="progress train-progress"><i id="trainProgress"></i></div>
+      <div id="trainTime" class="train-time"></div>
     </section>
     <div class="train-grid">
       <section class="panel train-canvas-panel">

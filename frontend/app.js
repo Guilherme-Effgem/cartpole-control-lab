@@ -594,6 +594,20 @@ function nnMessage(text, isError = false) {
   $("nnMessage").textContent = text;
   $("nnMessage").style.color = isError ? "var(--red)" : "";
 }
+function fmtDuration(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  return r ? `${m} min ${r} s` : `${m} min`;
+}
+function refreshEstimate() {
+  if (!latest) return;
+  const rates = latest.training.rates || {};
+  const rate = rates[$("trainSpeed").value] || rates.max;
+  const episodes = Math.max(1, Math.min(20000, Math.round(Number($("trainEpisodes").value)) || 0));
+  $("trainEstimate").textContent = rate ? `tempo estimado: ~${fmtDuration(episodes / rate)}` : "";
+}
+$("trainEpisodes").oninput = refreshEstimate;
 function speedValue() { const v = $("trainSpeed").value; return v === "max" ? "max" : Number(v); }
 
 $("nnOpenTrain").onclick = () => showTrainView(true);
@@ -607,7 +621,7 @@ $("trainStart").onclick = () => {
   send("train", { episodes, disturb: $("trainDisturb").checked, randomize: $("trainRandomize").checked });
 };
 $("trainCancel").onclick = () => send("train_cancel");
-$("trainSpeed").onchange = () => send("train_speed", { value: speedValue() });
+$("trainSpeed").onchange = () => { send("train_speed", { value: speedValue() }); refreshEstimate(); };
 $("nnUpload").onclick = () => $("nnFile").click();
 $("nnFile").onchange = async (e) => {
   const file = e.target.files[0];
@@ -673,6 +687,10 @@ function updateTraining(d) {
   $("trainTotal").textContent = t.trained
     ? `Total da rede: ${t.episodes_total} treinamentos · melhor avaliação ${num(t.best_score * 0.02, 1)} s`
     : "Rede sem treino";
+  $("trainTime").innerHTML = t.running
+    ? `Decorrido <strong>${fmtDuration(t.elapsed)}</strong> · faltam <strong>~${fmtDuration(t.remaining ?? 0)}</strong>`
+    : t.total ? `Duração do último treino: <strong>${fmtDuration(t.elapsed)}</strong>` : "";
+  refreshEstimate();
   if ($("trainView").hidden) return;
   drawTrainGrid(t.envs, d.config);
   drawTrainCurve(t.curve);

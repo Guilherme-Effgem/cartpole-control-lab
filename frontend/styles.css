@@ -108,6 +108,8 @@ kbd{display:inline-block;min-width:22px;padding:2px 6px;border:1px solid var(--l
 .train-progress-panel{padding:14px 16px;margin-bottom:18px}
 .train-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:14px;font-variant-numeric:tabular-nums}
 .train-progress{height:10px;margin-top:10px}
+.train-time{margin-top:8px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.train-time strong{color:var(--text)}
+#trainEstimate{margin-left:8px;white-space:nowrap}
 .train-grid{display:grid;grid-template-columns:3fr 2fr;gap:18px}
 .train-canvas-panel{padding:16px;min-width:0}.train-canvas-panel canvas{width:100%;height:auto;display:block;margin-top:12px;background:#0c1420;border-radius:6px}
 @media(max-width:900px){.nn-grid,.train-grid{grid-template-columns:1fr}}
