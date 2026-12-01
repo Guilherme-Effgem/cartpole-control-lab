@@ -125,3 +125,147 @@ class ReplayBuffer:
     def sample(self, batch: int):
         idx = self.rng.integers(0, self.size, size=batch)
         return self.s[idx], self.a[idx], self.r[idx], self.s2[idx], self.done[idx]
+
+
+PARAM_NAMES = ("W1", "b1", "W2", "b2", "W3", "b3")
+FORMAT_VERSION = 1
+
+
+class DQNAgent:
+    """DQN com rede-alvo e alvo Double DQN. Ações: 0 = esquerda, 1 = direita."""
+
+    GAMMA = 0.99
+    LR = 1e-3
+    BATCH = 64
+    BUFFER = 50_000
+    WARMUP = 1_000
+    TARGET_SYNC = 500
+    EPS_START = 1.0
+    EPS_END = 0.05
+    EPS_DECAY = 20_000
+    UPDATES_PER_BATCH = 4
+    SIZES = (4, 64, 64, 2)
+
+    def __init__(self, seed: int = 0):
+        self.rng = np.random.default_rng(seed)
+        self.online = QNetwork(self.rng, self.SIZES)
+        self.target = self.online.clone()
+        self.best: QNetwork | None = None
+        self.best_score = 0.0
+        self.transitions = 0
+        self.episodes = 0
+        self.updates = 0
+        self.meta: dict = {}
+        self.optimizer = Adam(self.online.params, lr=self.LR)
+        self.replay = ReplayBuffer(self.BUFFER, self.rng)
+
+    @property
+    def trained(self) -> bool:
+        return self.episodes > 0
+
+    def epsilon(self) -> float:
+        frac = min(1.0, self.transitions / self.EPS_DECAY)
+        return self.EPS_START + frac * (self.EPS_END - self.EPS_START)
+
+    def act_batch(self, states: np.ndarray, explore: bool = True) -> np.ndarray:
+        q = self.online.forward(normalize(states))
+        actions = np.argmax(q, axis=1)
+        if explore:
+            random_mask = self.rng.random(len(actions)) < self.epsilon()
+            actions = np.where(random_mask, self.rng.integers(0, 2, size=len(actions)), actions)
+        return actions.astype(int)
+
+    def observe(self, s, a, r, s2, done):
+        s = np.atleast_2d(s)
+        self.replay.add_batch(s, a, r, s2, done)
+        self.transitions += s.shape[0]
+        if len(self.replay) < self.WARMUP:
+            return
+        for _ in range(self.UPDATES_PER_BATCH):
+            self._update()
+
+    def _update(self):
+        s, a, r, s2, done = self.replay.sample(self.BATCH)
+        s2n = normalize(s2)
+        next_actions = np.argmax(self.online.forward(s2n), axis=1)
+        next_q = self.target.forward(s2n)[np.arange(len(a)), next_actions]
+        targets = r + self.GAMMA * (1.0 - done) * next_q
+        _, grads = self.online.forward_backward(normalize(s), a, targets)
+        self.optimizer.step(grads)
+        self.updates += 1
+        if self.updates % self.TARGET_SYNC == 0:
+            self.target.copy_from(self.online)
+
+    def greedy_direction(self, state: np.ndarray) -> int:
+        net = self.best if self.best is not None else self.online
+        q = net.forward(normalize(state))[0]
+        return 1 if q[1] >= q[0] else -1
+
+    # -- arquivo ----------------------------------------------------------------
+    def to_bytes(self) -> bytes:
+        import io
+        import json
+        arrays: dict[str, np.ndarray] = {
+            "format_version": np.array(FORMAT_VERSION),
+            "transitions": np.array(self.transitions),
+            "episodes": np.array(self.episodes),
+            "best_score": np.array(self.best_score),
+            "meta": np.array(json.dumps(self.meta)),
+        }
+        for name, p in zip(PARAM_NAMES, self.online.params):
+            arrays["online_" + name] = p
+        if self.best is not None:
+            for name, p in zip(PARAM_NAMES, self.best.params):
+                arrays["best_" + name] = p
+        buf = io.BytesIO()
+        np.savez(buf, **arrays)
+        return buf.getvalue()
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> "DQNAgent":
+        import io
+        import json
+        try:
+            npz = np.load(io.BytesIO(data), allow_pickle=False)
+            files = set(npz.files)
+        except Exception as exc:  # zip inválido, cabeçalho errado etc.
+            raise ValueError(f"arquivo de rede inválido: {exc}") from None
+        required = {"format_version", "transitions", "episodes", "best_score", "meta"}
+        required |= {"online_" + n for n in PARAM_NAMES}
+        missing = required - files
+        if missing:
+            raise ValueError(f"arquivo de rede inválido: faltam {sorted(missing)}")
+        if int(npz["format_version"]) != FORMAT_VERSION:
+            raise ValueError("arquivo de rede inválido: versão de formato desconhecida")
+        agent = cls()
+        expected = [p.shape for p in agent.online.params]
+
+        def read(prefix: str) -> list[np.ndarray]:
+            params = [np.asarray(npz[prefix + n], dtype=float) for n in PARAM_NAMES]
+            if [p.shape for p in params] != expected:
+                raise ValueError("arquivo de rede inválido: tamanhos da rede não batem")
+            if not all(np.isfinite(p).all() for p in params):
+                raise ValueError("arquivo de rede inválido: valores não finitos")
+            return params
+
+        online = read("online_")
+        best = read("best_") if all(("best_" + n) in files for n in PARAM_NAMES) else None
+        try:
+            meta = json.loads(str(npz["meta"]))
+            transitions, episodes = int(npz["transitions"]), int(npz["episodes"])
+            best_score = float(npz["best_score"])
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"arquivo de rede inválido: {exc}") from None
+        agent.online.copy_from(_net_from(online))
+        agent.target.copy_from(agent.online)
+        agent.best = _net_from(best) if best is not None else None
+        agent.transitions, agent.episodes, agent.best_score = transitions, episodes, best_score
+        agent.meta = meta if isinstance(meta, dict) else {}
+        return agent
+
+
+def _net_from(params: list[np.ndarray]) -> QNetwork:
+    net = QNetwork.__new__(QNetwork)
+    net.sizes = DQNAgent.SIZES
+    net.params = [p.copy() for p in params]
+    return net

@@ -57,3 +57,68 @@ def test_replay_wraps_and_samples():
     s, a, r, s2, d = buf.sample(4)
     assert s.shape == (4, 4) and a.shape == (4,) and r.shape == (4,) and s2.shape == (4, 4) and d.shape == (4,)
     assert (s[:, 0] >= 15).all()
+
+
+# --- Agente ----------------------------------------------------------------
+import io
+
+from backend.dqn import DQNAgent, normalize
+
+
+def test_epsilon_decays_by_transitions():
+    agent = DQNAgent(seed=0)
+    assert agent.epsilon() == pytest.approx(1.0)
+    agent.transitions = 10_000
+    assert agent.epsilon() == pytest.approx(0.525)
+    agent.transitions = 40_000
+    assert agent.epsilon() == pytest.approx(0.05)
+
+
+def test_learns_one_step_terminal_value():
+    agent = DQNAgent(seed=0)
+    s = np.array([[0.1, 0.0, 0.02, 0.0]])
+    for _ in range(2000):
+        agent.observe(s, np.array([1]), np.array([1.0]), s, np.array([1.0]))
+    assert agent.online.forward(normalize(s))[0, 1] == pytest.approx(1.0, abs=0.1)
+
+
+def test_greedy_uses_best():
+    agent = DQNAgent(seed=0)
+    agent.online.params[-1][:] = [-10.0, 10.0]
+    agent.best = agent.online.clone()
+    agent.best.params[-1][:] = [10.0, -10.0]
+    assert agent.greedy_direction(np.zeros(4)) == -1
+    agent.best = None
+    assert agent.greedy_direction(np.zeros(4)) == 1
+
+
+def test_bytes_roundtrip():
+    agent = DQNAgent(seed=0)
+    agent.episodes, agent.transitions, agent.best_score = 500, 12345, 480.0
+    agent.best = agent.online.clone()
+    agent.best.params[0] += 0.5
+    agent.meta = {"plant": {"cart_mass": 1.0}, "disturb": True}
+    copy = DQNAgent.from_bytes(agent.to_bytes())
+    x = np.random.default_rng(9).normal(size=(10, 4))
+    np.testing.assert_array_equal(copy.online.forward(x), agent.online.forward(x))
+    np.testing.assert_array_equal(copy.best.forward(x), agent.best.forward(x))
+    np.testing.assert_array_equal(copy.target.forward(x), agent.online.forward(x))
+    assert (copy.episodes, copy.transitions, copy.best_score) == (500, 12345, 480.0)
+    assert copy.meta == agent.meta
+
+
+def _npz(**arrays):
+    buf = io.BytesIO()
+    np.savez(buf, **arrays)
+    return buf.getvalue()
+
+
+def test_from_bytes_rejects_garbage():
+    good = np.load(io.BytesIO(DQNAgent(seed=0).to_bytes()))
+    arrays = {k: good[k] for k in good.files}
+    missing = {k: v for k, v in arrays.items() if k != "online_W1"}
+    wrong_shape = dict(arrays, online_W1=np.zeros((3, 64)))
+    wrong_version = dict(arrays, format_version=np.array(2))
+    for data in (b"abc", _npz(**missing), _npz(**wrong_shape), _npz(**wrong_version)):
+        with pytest.raises(ValueError):
+            DQNAgent.from_bytes(data)
