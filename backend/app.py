@@ -8,17 +8,20 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.physics import LabCartPole
+from backend.trainer import MAX_EPISODES, Trainer, default_data_dir, plant_mismatch
 
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 app = FastAPI(title="CartPole Control Lab", version=VERSION)
+TRAINER = Trainer(default_data_dir())  # uma rede por processo, compartilhada pelas conexões
+MAX_UPLOAD = 5 * 1024 * 1024
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 
@@ -33,6 +36,29 @@ async def no_cache(request, call_next):
 @app.get("/")
 async def index():
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/nn/download")
+async def nn_download():
+    if not TRAINER.agent.trained:
+        raise HTTPException(404, "rede não treinada")
+    episodes = TRAINER.agent.episodes
+    return Response(TRAINER.export_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="rede_{episodes}.npz"'})
+
+
+@app.post("/nn/upload")
+async def nn_upload(request: Request):
+    data = await request.body()
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "arquivo grande demais")
+    try:
+        TRAINER.load_bytes(data)
+    except RuntimeError:
+        raise HTTPException(409, "treino em andamento: espere terminar ou cancele") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"episodes": TRAINER.agent.episodes}
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +176,21 @@ class PIDController:
         return (1 if output >= 0.0 else -1), float(output)
 
 
-CONTROLLER_TYPES = ("fuzzy", "pid", "manual")
+class NNController:
+    """Usa a rede treinada (melhores pesos). Sem rede treinada, não aplica força."""
+
+    def reset(self):
+        pass
+
+    def compute(self, theta: float, theta_dot: float, dt: float,
+                x: float = 0.0, x_dot: float = 0.0) -> tuple[int, float]:
+        agent = TRAINER.agent
+        if not agent.trained:
+            return 0, 0.0
+        return agent.greedy_direction(np.array([x, x_dot, theta, theta_dot])), 0.0
+
+
+CONTROLLER_TYPES = ("fuzzy", "pid", "manual", "nn")
 
 
 # ---------------------------------------------------------------------------
@@ -169,13 +209,18 @@ class Panel:
         self.controller_type = controller
         self.pid = PIDController()
         self.fuzzy = FuzzyController()
+        self.nn = NNController()
         self.manual_input = 0  # -1, 0, +1
         self.state = np.zeros(4)
         self.reset_metrics()
 
     @property
     def controller(self):
-        return self.pid if self.controller_type == "pid" else self.fuzzy
+        if self.controller_type == "pid":
+            return self.pid
+        if self.controller_type == "nn":
+            return self.nn
+        return self.fuzzy
 
     def reset_metrics(self):
         self.time = 0.0
@@ -435,6 +480,7 @@ class Experiment:
                              float(self.panels["b"].state[2])])
 
     def snapshot(self) -> dict[str, Any]:
+        training = TRAINER.status()
         data = {
             "type": "state",
             "version": VERSION,
@@ -449,6 +495,10 @@ class Experiment:
                          "threshold": 0.0, "fx": 0.08, "fv": 0.02,
                          "rules": FuzzyController.RULES.tolist()},
             "panels": {k: p.snapshot() for k, p in self.panels.items()},
+            "training": training,
+            "nn": {"trained": training["trained"], "episodes": training["episodes_total"],
+                   "meta": training["meta"],
+                   "plant_mismatch": plant_mismatch(self.config, training["meta"])},
             "samples": self.samples,
             "events": self.events,
         }
@@ -459,7 +509,7 @@ class Experiment:
     def handle(self, message: dict[str, Any]):
         command = message.get("command")
         if command == "start":
-            self.running = True
+            self.running = not TRAINER.running
         elif command == "pause":
             self.running = False
         elif command == "reset":
@@ -489,10 +539,40 @@ class Experiment:
             self._next_auto = self.sim_time + ad["interval"]
         elif command == "auto_rise":
             self.auto_rise = bool(message.get("enabled", False))
+        elif command == "train":
+            self.start_training(message)
+        elif command == "train_cancel":
+            TRAINER.cancel()
+        elif command == "train_speed":
+            value = message.get("value")
+            TRAINER.set_speed(value if value == "max" else _to_int(value, 0))
+        elif command == "nn_reset":
+            TRAINER.reset_network()
+
+    def start_training(self, message: dict[str, Any]):
+        episodes = _to_float(message.get("episodes"), 500.0)
+        episodes = int(np.clip(episodes, 1, MAX_EPISODES))
+        track_half = max(0.05, self.config["track_length"] / 2 - self.config["cart_width"] / 2)
+        if TRAINER.start(episodes, self.config, track_half,
+                         disturb=bool(message.get("disturb", True)),
+                         randomize=bool(message.get("randomize", False))):
+            self.running = False
 
     def close(self):
         for panel in self.panels.values():
             panel.env.close()
+
+
+def _to_float(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _to_int(value: Any, default: int) -> int:
+    return int(_to_float(value, default))
 
 
 @app.websocket("/ws")
@@ -513,6 +593,8 @@ async def websocket_endpoint(websocket: WebSocket):
     async def simulator():
         next_tick = loop.time()
         while True:
+            if TRAINER.running:
+                experiment.running = False  # painéis pausados durante o treino
             if experiment.running:
                 for _ in range(experiment.speed):
                     experiment.advance()
