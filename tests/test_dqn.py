@@ -119,7 +119,7 @@ def test_from_bytes_rejects_garbage():
     arrays = {k: good[k] for k in good.files}
     missing = {k: v for k, v in arrays.items() if k != "online_W1"}
     wrong_shape = dict(arrays, online_W1=np.zeros((3, 64)))
-    wrong_version = dict(arrays, format_version=np.array(2))
+    wrong_version = dict(arrays, format_version=np.array(99))
     for data in (b"abc", _npz(**missing), _npz(**wrong_shape), _npz(**wrong_version)):
         with pytest.raises(ValueError):
             DQNAgent.from_bytes(data)
@@ -128,3 +128,32 @@ def test_from_bytes_rejects_garbage():
 def test_unreadable_file_message_is_plain():
     with pytest.raises(ValueError, match="não é um arquivo de rede do CartPole Control Lab"):
         DQNAgent.from_bytes(b"lixo")
+
+
+def test_targets_stay_in_the_possible_range():
+    # Recompensa entre 0 e 1 e desconto 0,99: nenhum valor Q verdadeiro passa de 100.
+    # Sem limite no alvo, a rede diverge (medido: Q de 300 mil e de -200 milhões).
+    agent = DQNAgent(seed=0)
+    agent.target.params[-1][:] = [1e6, 1e6]
+    s = np.random.default_rng(1).normal(scale=0.1, size=(1, 4))
+    for _ in range(1500):
+        agent.observe(s, np.array([1]), np.array([1.0]), s, np.array([0.0]))
+        agent.target.params[-1][:] = [1e6, 1e6]  # alvo absurdo de propósito
+    q = agent.online.forward(normalize(s))[0, 1]
+    assert 0.0 <= q <= 101.0
+
+
+def test_old_format_file_gets_clear_message():
+    agent = DQNAgent(seed=0)
+    buf = io.BytesIO()
+    npz = np.load(io.BytesIO(agent.to_bytes()))
+    arrays = {k: npz[k] for k in npz.files}
+    arrays["format_version"] = np.array(1)
+    np.savez(buf, **arrays)
+    with pytest.raises(ValueError, match="versão anterior"):
+        DQNAgent.from_bytes(buf.getvalue())
+
+
+def test_angle_input_scale_covers_a_fall():
+    from backend.dqn import STATE_SCALE
+    assert STATE_SCALE[2] >= 1.0  # ângulo até 90° não satura a entrada

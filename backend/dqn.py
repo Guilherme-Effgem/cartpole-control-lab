@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import numpy as np
 
-STATE_SCALE = np.array([2.4, 3.0, 0.21, 3.5])
+# Escalas de x, ẋ, θ, θ̇. O ângulo vai até a queda (90° = 1,57 rad): escala 1,0 não satura.
+STATE_SCALE = np.array([2.4, 3.0, 1.0, 6.0])
 
 
 def normalize(states: np.ndarray) -> np.ndarray:
@@ -128,7 +129,7 @@ class ReplayBuffer:
 
 
 PARAM_NAMES = ("W1", "b1", "W2", "b2", "W3", "b3")
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: escala de entrada nova (0.5.0); redes da versão 1 não servem mais
 
 
 class DQNAgent:
@@ -145,6 +146,9 @@ class DQNAgent:
     EPS_DECAY = 5_000
     UPDATES_PER_BATCH = 32
     SIZES = (4, 64, 64, 2)
+    # Recompensa por passo entre 0 e 1: o valor verdadeiro fica entre 0 e 1/(1-γ) = 100.
+    # Limitar o alvo a essa faixa impede a divergência (medido sem limite: Q de 300 mil).
+    REWARD_MIN, REWARD_MAX = 0.0, 1.0
 
     def __init__(self, seed: int = 0):
         self.rng = np.random.default_rng(seed)
@@ -189,7 +193,8 @@ class DQNAgent:
         s2n = normalize(s2)
         next_actions = np.argmax(self.online.forward(s2n), axis=1)
         next_q = self.target.forward(s2n)[np.arange(len(a)), next_actions]
-        targets = r + self.GAMMA * (1.0 - done) * next_q
+        targets = np.clip(r + self.GAMMA * (1.0 - done) * next_q,
+                          self.REWARD_MIN / (1.0 - self.GAMMA), self.REWARD_MAX / (1.0 - self.GAMMA))
         _, grads = self.online.forward_backward(normalize(s), a, targets)
         self.optimizer.step(grads)
         self.updates += 1
@@ -254,7 +259,11 @@ class DQNAgent:
 
         # O .npz é lido sob demanda: membro corrompido (CRC) só estoura aqui dentro.
         try:
-            if int(scalar("format_version")) != FORMAT_VERSION:
+            version = int(scalar("format_version"))
+            if version == 1:
+                raise ValueError("rede de uma versão anterior do programa (até 0.4.1): a entrada da rede "
+                                 "mudou na 0.5.0. Treine de novo ou use as redes de exemplo da versão nova")
+            if version != FORMAT_VERSION:
                 raise ValueError("arquivo de rede inválido: versão de formato desconhecida")
             online = read("online_")
             best = read("best_") if all(("best_" + n) in files for n in PARAM_NAMES) else None

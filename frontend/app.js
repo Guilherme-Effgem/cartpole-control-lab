@@ -659,7 +659,7 @@ function updateNn(d) {
   if (nn.trained) {
     const extras = [meta.disturb ? "com perturbação" : "sem perturbação",
       meta.randomize ? "planta variando ±20%" : null].filter(Boolean).join(", ");
-    $("nnInfo").innerHTML = `<strong>${nn.episodes}</strong> treinamentos · melhor avaliação ${num(d.training.best_score * 0.02, 1)} s de 10 s<br>`
+    $("nnInfo").innerHTML = `<strong>${nn.episodes}</strong> treinamentos · nota da melhor versão ${Math.round(d.training.best_score / 5)}/100<br>`
       + (meta.plant ? `<small>Treinada com: ${plantText(meta.plant)} (${extras})<br>${dateText(meta.date)}</small>` : "");
   } else {
     $("nnInfo").textContent = "Nenhuma rede treinada ainda. Abra a tela de treinamento ou carregue um arquivo .npz.";
@@ -685,7 +685,7 @@ function updateTraining(d) {
     : t.done < t.total ? `Treino interrompido: ${t.done} de ${t.total} partidas (o que aprendeu foi mantido)`
     : `Treino concluído: ${t.done} de ${t.total} partidas`;
   $("trainTotal").textContent = t.trained
-    ? `Total da rede: ${t.episodes_total} treinamentos · melhor avaliação ${num(t.best_score * 0.02, 1)} s`
+    ? `Total da rede: ${t.episodes_total} treinamentos · nota da melhor versão ${Math.round(t.best_score / 5)}/100`
     : "Rede sem treino";
   $("trainTime").innerHTML = t.running
     ? `Decorrido <strong>${fmtDuration(t.elapsed)}</strong> · faltam <strong>~${fmtDuration(t.remaining ?? 0)}</strong>`

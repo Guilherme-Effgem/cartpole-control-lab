@@ -11,14 +11,31 @@ def vec(n=1, plant=PLANT, disturb=False, randomize=False, seed=0):
     return VecCartPole(n, dict(plant), TRACK_HALF, disturb, randomize, np.random.default_rng(seed))
 
 
-def test_terminates_at_12_degrees():
+def test_tilted_pole_does_not_end_the_episode():
+    # Igual à bancada: passar de 12° não encerra; só a queda (90°) encerra.
     v = vec()
-    v.set_state(0, [0.0, 0.0, 0.2, 2.0])
+    v.set_state(0, [0.0, 0.0, 0.5, 0.0])  # ~29°, como o PID depois de um empurrão
+    _, _, terminated, finished, _ = v.step(np.array([1]))
+    assert not terminated[0] and not finished[0]
+
+
+def test_terminates_when_pole_falls():
+    v = vec()
+    v.set_state(0, [0.0, 0.0, 1.55, 3.0])
     for _ in range(3):
         _, _, terminated, finished, _ = v.step(np.array([1]))
         if terminated[0]:
             break
     assert terminated[0] and finished[0] and v.fallen_flash[0]
+
+
+def test_reward_is_higher_when_upright():
+    v = vec(n=2)
+    v.set_state(0, [0.0, 0.0, 0.0, 0.0])
+    v.set_state(1, [0.0, 0.0, 1.0, 0.0])
+    ns, rewards, _, _, _ = v.step(np.array([1, 1]))
+    np.testing.assert_allclose(rewards, np.clip(np.cos(ns[:, 2]), 0.0, 1.0))
+    assert rewards[0] > 0.99 and rewards[1] < 0.6
 
 
 def test_track_end_terminates():
@@ -178,19 +195,23 @@ def test_plant_mismatch():
 
 
 @pytest.mark.slow
-def test_learns_to_balance(tmp_path):
+def test_learns_to_balance_and_recover(tmp_path):
+    # Medido em 6 treinos de 1000 partidas: 12,4 a 22,9 s nos 30 s com empurrões de 20 N
+    # (rede da 0.4.x: 7,2 s; PID: 24,8 s).
     t = Trainer(tmp_path)
     t0 = time.time()
-    t.start(500, PLANT, TRACK_HALF, disturb=True)
-    assert t.wait(300)
+    t.start(1000, PLANT, TRACK_HALF, disturb=True)
+    assert t.wait(600)
     elapsed = time.time() - t0
     agent = t.agent
-    if agent.best is not None:
-        agent.online.copy_from(agent.best)
-    score = evaluate(agent, PLANT, TRACK_HALF, episodes=20, seed=123)
-    print(f"\n500 partidas: {elapsed:.1f} s, média {score:.1f} passos")
-    assert score >= 450
-    assert elapsed <= 120
+    agent.online.copy_from(agent.best)
+    calm = evaluate(agent, PLANT, TRACK_HALF, episodes=20, seed=123)
+    pushed = evaluate(agent, PLANT, TRACK_HALF, episodes=30, seed=11, disturb=True, steps=1500)
+    print(f"\n1000 partidas: {elapsed:.1f} s; calmo {calm * 0.02:.1f} s de 10; "
+          f"com empurrões {pushed * 0.02:.1f} s de 30")
+    assert calm >= 450
+    assert pushed * 0.02 >= 10.0
+    assert elapsed <= 300
 
 
 def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
@@ -198,9 +219,9 @@ def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
     calls = []
     real = trainer_module.evaluate
 
-    def spy(agent, plant, track_half, episodes=5, seed=0, disturb=False):
-        calls.append((episodes, seed, disturb))
-        return real(agent, plant, track_half, episodes, seed, disturb)
+    def spy(agent, plant, track_half, episodes=5, seed=0, disturb=False, steps=None):
+        calls.append((episodes, seed, disturb, steps))
+        return real(agent, plant, track_half, episodes, seed, disturb, steps)
 
     monkeypatch.setattr(trainer_module, "evaluate", spy)
     t = Trainer(tmp_path)
@@ -208,11 +229,13 @@ def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
     t.start(30, PLANT, TRACK_HALF, disturb=False); t.wait(60)
     assert calls, "avaliação não rodou"
     half = trainer_module.EVAL_EPISODES // 2
-    # treino com perturbação: cada avaliação = metade calma + metade com empurrões
-    assert calls[0] == (half, trainer_module.EVAL_SEED, False)
-    assert calls[1] == (half, trainer_module.EVAL_SEED, True)
+    # treino com perturbação: metade calma (10 s) + metade com empurrões em partidas de 30 s,
+    # como a bancada; com 10 s quase toda versão empatava e a robusta não era escolhida
+    assert calls[0] == (half, trainer_module.EVAL_SEED, False, None)
+    assert calls[1] == (half, trainer_module.EVAL_SEED, True, trainer_module.EVAL_PUSHED_STEPS)
+    assert trainer_module.EVAL_PUSHED_STEPS == 1500
     # treino sem perturbação: só partidas calmas
-    assert calls[-1] == (trainer_module.EVAL_EPISODES, trainer_module.EVAL_SEED, False)
+    assert calls[-1] == (trainer_module.EVAL_EPISODES, trainer_module.EVAL_SEED, False, None)
     assert len({c[1] for c in calls}) == 1  # mesma sequência de empurrões em toda avaliação
 
 
@@ -233,3 +256,12 @@ def test_old_best_is_rejudged_under_new_conditions(tmp_path):
     t.start(25, dict(PLANT, cart_mass=2.0), TRACK_HALF, disturb=False); t.wait(60)
     assert t.agent.best_score <= 500
     assert t.agent.best is not old_best
+
+
+def test_evaluate_horizon_can_be_longer_than_training_episode():
+    from backend.dqn import DQNAgent
+    agent = DQNAgent(seed=0)
+    agent.online.params[-1][:] = [0.0, 0.0]
+    long = evaluate(agent, dict(PLANT, gravity=1e-9, force_mag=1e-9), TRACK_HALF,
+                    episodes=2, seed=0, steps=1500)
+    assert long == 1500  # sem gravidade nem força, nada cai: vai até o fim do horizonte

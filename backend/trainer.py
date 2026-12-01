@@ -16,7 +16,9 @@ from backend.dqn import DQNAgent
 from backend.physics import PLANT_KEYS, LabCartPole
 
 N_ENVS = 16
-TRAIN_FAIL_ANGLE = 12 * math.pi / 180
+# Igual à bancada: a partida só acaba na queda. Com fim em 12° (até a 0.4.1) a rede nunca via
+# o pêndulo inclinado e não aprendia a se recuperar de empurrões (bancada: 7 s; PID: 25 s).
+TRAIN_FAIL_ANGLE = math.pi / 2
 MAX_STEPS = 500
 DT = 0.02
 DISTURB_FORCE = 20.0   # N
@@ -29,8 +31,9 @@ class VecCartPole:
     """n CartPoles independentes, passo a passo juntos, com reinício automático."""
 
     def __init__(self, n: int, plant: dict, track_half: float, disturb: bool,
-                 randomize: bool, rng: np.random.Generator):
+                 randomize: bool, rng: np.random.Generator, max_steps: int | None = None):
         self.n = int(n)
+        self.max_steps = int(max_steps) if max_steps else MAX_STEPS
         self.base_plant = {k: float(plant[k]) for k in PLANT_KEYS}
         self.track_half = float(track_half)
         self.disturb = bool(disturb)
@@ -82,9 +85,10 @@ class VecCartPole:
             next_states[i] = state
             terminated[i] = abs(state[2]) > TRAIN_FAIL_ANGLE or abs(state[0]) >= self.track_half
         self.steps += 1
-        finished = terminated | (self.steps >= MAX_STEPS)
+        finished = terminated | (self.steps >= self.max_steps)
         lengths = self.steps.copy()
-        rewards = np.ones(self.n)
+        # Mais pontos quanto mais em pé: com +1 fixo, ficar torto valia o mesmo que ficar reto.
+        rewards = np.clip(np.cos(next_states[:, 2]), 0.0, 1.0)
         self.fallen_flash = terminated.copy()
         for i in np.flatnonzero(finished):
             self.reset_env(i)
@@ -92,9 +96,9 @@ class VecCartPole:
 
 
 def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int = 0,
-             disturb: bool = False) -> float:
-    """Média de passos (máx. 500) com a rede online, sem exploração."""
-    vec = VecCartPole(episodes, plant, track_half, disturb, False, np.random.default_rng(seed))
+             disturb: bool = False, steps: int | None = None) -> float:
+    """Média de passos (máx. `steps`, padrão 500) com a rede online, sem exploração."""
+    vec = VecCartPole(episodes, plant, track_half, disturb, False, np.random.default_rng(seed), steps)
     done = np.zeros(episodes, dtype=bool)
     lengths = np.zeros(episodes)
     while not done.all():
@@ -112,6 +116,7 @@ def evaluate(agent, plant: dict, track_half: float, episodes: int = 5, seed: int
 
 EVAL_EVERY = 25
 EVAL_EPISODES = 16
+EVAL_PUSHED_STEPS = 1500  # 30 s, igual ao ensaio com empurrões na bancada
 EVAL_SEED = 0  # mesma sequência de empurrões em toda avaliação: comparação justa entre versões
 MAX_EPISODES = 20_000
 SPEEDS = {1: 50.0, 4: 200.0, "max": None}  # passos de lote por segundo
@@ -294,9 +299,14 @@ class Trainer:
         # empurrões, a escolhida às vezes segura pior no calmo.
         agent = self.agent
         if disturb:
+            # Nota na escala de 0 a 500: metade pela fração de partidas calmas de 10 s, metade pela
+            # fração com empurrões em partidas de 30 s (como a bancada). Com empurrões em só 10 s,
+            # quase toda versão empatava e a mais robusta não era escolhida.
             half = EVAL_EPISODES // 2
-            score = 0.5 * (evaluate(agent, base, track_half, half, EVAL_SEED, False)
-                           + evaluate(agent, base, track_half, half, EVAL_SEED, True))
+            calm = evaluate(agent, base, track_half, half, EVAL_SEED, False) / MAX_STEPS
+            pushed = evaluate(agent, base, track_half, half, EVAL_SEED, True,
+                              EVAL_PUSHED_STEPS) / EVAL_PUSHED_STEPS
+            score = MAX_STEPS * 0.5 * (calm + pushed)
         else:
             score = evaluate(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, False)
         best = agent.online.clone()
