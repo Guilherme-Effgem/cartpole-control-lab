@@ -81,7 +81,7 @@ A rede aprende sozinha, por tentativa e erro (aprendizado por reforço), sem cop
 - DQN com memória de jogadas, rede-alvo e alvo Double DQN, tudo em numpy (sem PyTorch: o executável continua pequeno).
 - Cada **treinamento** é uma partida: acaba quando o pêndulo passa de 12°, o carrinho chega ao fim da pista ou completa 10 s. Recompensa +1 por passo em pé.
 - O treino roda em 16 simulações ao mesmo tempo, com empurrões aleatórios de ±20 N no carrinho (desligáveis) e, como opção, massas, comprimento e força variando ±20% a cada partida.
-- A cada 25 partidas a rede é avaliada sem exploração, nas mesmas condições do treino (com os mesmos empurrões em toda avaliação, se o treino for com perturbação); o Play usa os **melhores** pesos já vistos, e o treino continua dos últimos.
+- A cada 25 partidas a rede é avaliada sem exploração, metade em partidas calmas e metade com empurrões quando o treino é com perturbação (sempre a mesma sequência de empurrões, para comparar versões de forma justa); o Play usa os **melhores** pesos já vistos, e o treino continua dos últimos.
 - Com a física padrão, 500 treinamentos levam cerca de 30 s e chegam a segurar o pêndulo os 10 s da avaliação.
 
 Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
@@ -96,9 +96,9 @@ Redes de demonstração em `demos/` (física padrão, treino com perturbação, 
 
 | Rede | Sem perturbação | Com empurrões de ±20 N |
 |---|---|---|
-| `rede_500.npz` | 9,8 s (98% chegam a 10 s) | 4,3 s (14%) |
-| `rede_1000.npz` | 9,8 s (98%) | 4,3 s (14%) |
-| `rede_1500.npz` | 10,0 s (100%) | 4,2 s (12%) |
+| `rede_500.npz` | 10,0 s (100% chegam a 10 s) | 4,4 s (18%) |
+| `rede_1000.npz` | 10,0 s (100%) | 4,4 s (18%) |
+| `rede_1500.npz` | 10,0 s (100%) | 4,9 s (16%) |
 
 A rede converge por volta de 500 treinamentos: depois disso nenhuma versão nova superou a guardada de 500 até 1000. Com empurrões de 20 N e atuador de 10 N, muitas partidas passam de 12° por limite físico, não por falta de treino (na bancada a queda é só em 90°).
 

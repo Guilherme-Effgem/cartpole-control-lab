@@ -207,11 +207,13 @@ def test_best_weights_judged_with_training_disturbance(tmp_path, monkeypatch):
     t.start(60, PLANT, TRACK_HALF, disturb=True); t.wait(60)
     t.start(30, PLANT, TRACK_HALF, disturb=False); t.wait(60)
     assert calls, "avaliação não rodou"
-    first = [c for c in calls[:3]]
-    assert all(c[2] is True for c in first)
-    assert calls[-1][2] is False
+    half = trainer_module.EVAL_EPISODES // 2
+    # treino com perturbação: cada avaliação = metade calma + metade com empurrões
+    assert calls[0] == (half, trainer_module.EVAL_SEED, False)
+    assert calls[1] == (half, trainer_module.EVAL_SEED, True)
+    # treino sem perturbação: só partidas calmas
+    assert calls[-1] == (trainer_module.EVAL_EPISODES, trainer_module.EVAL_SEED, False)
     assert len({c[1] for c in calls}) == 1  # mesma sequência de empurrões em toda avaliação
-    assert all(c[0] == trainer_module.EVAL_EPISODES for c in calls)
 
 
 def test_evaluate_with_disturbance_differs():

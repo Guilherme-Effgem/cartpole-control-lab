@@ -249,10 +249,16 @@ class Trainer:
             pass
 
     def _evaluate_best(self, base: dict, track_half: float, disturb: bool):
-        # Avalia nas mesmas condições do treino: sem perturbação todas as versões boas
-        # empatam em 10 s e a escolhida seria só a mais nova, não a mais robusta.
+        # Treino com perturbação: nota = média de partidas calmas e com empurrões. Só calmas,
+        # todas as versões boas empatam em 10 s e a guardada seria só a mais nova; só com
+        # empurrões, a escolhida às vezes segura pior no calmo.
         agent = self.agent
-        score = evaluate(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, disturb)
+        if disturb:
+            half = EVAL_EPISODES // 2
+            score = 0.5 * (evaluate(agent, base, track_half, half, EVAL_SEED, False)
+                           + evaluate(agent, base, track_half, half, EVAL_SEED, True))
+        else:
+            score = evaluate(agent, base, track_half, EVAL_EPISODES, EVAL_SEED, False)
         best = agent.online.clone()
         with self.lock:
             if agent.best is None or score >= agent.best_score:
