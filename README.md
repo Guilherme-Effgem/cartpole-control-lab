@@ -79,10 +79,11 @@ A rede aprende sozinha, por tentativa e erro (aprendizado por reforço), sem cop
 
 - Rede de 4 entradas (x, ẋ, θ, θ̇) → 64 → 64 → 2 saídas: a "nota" (valor Q) de empurrar para a esquerda e para a direita. Ela escolhe a maior.
 - DQN com memória de jogadas, rede-alvo e alvo Double DQN, tudo em numpy (sem PyTorch: o executável continua pequeno).
-- Cada **treinamento** é uma partida: acaba quando o pêndulo passa de 12°, o carrinho chega ao fim da pista ou completa 10 s. Recompensa +1 por passo em pé.
+- Cada **treinamento** é uma partida: acaba quando o pêndulo cai (90°, igual à bancada), o carrinho chega ao fim da pista ou completa 10 s. Recompensa por passo = cos θ: 1 com o pêndulo em pé, perto de 0 quase deitado. Assim a rede vê o pêndulo inclinado depois de um empurrão e aprende a trazê-lo de volta.
 - O treino roda em 16 simulações ao mesmo tempo, com empurrões aleatórios de ±20 N no carrinho (desligáveis) e, como opção, massas, comprimento e força variando ±20% a cada partida.
-- A cada 25 partidas a rede é avaliada sem exploração, metade em partidas calmas e metade com empurrões quando o treino é com perturbação (sempre a mesma sequência de empurrões, para comparar versões de forma justa); o Play usa os **melhores** pesos já vistos, e o treino continua dos últimos.
-- Com a física padrão, 500 treinamentos levam cerca de 30 s e chegam a segurar o pêndulo os 10 s da avaliação.
+- O alvo do aprendizado fica limitado à faixa possível (0 a 100): sem isso, os valores da rede divergiam e ela desaprendia.
+- A cada 25 partidas a rede é avaliada sem exploração: metade em partidas calmas de 10 s e, quando o treino é com perturbação, metade com empurrões em partidas de 30 s (sempre a mesma sequência de empurrões, para comparar versões de forma justa). O Play usa os **melhores** pesos já vistos (nota de 0 a 100 na tela), e o treino continua dos últimos.
+- Com a física padrão, 500 treinamentos levam cerca de 1 min; 1500, cerca de 4 min.
 
 Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
 
@@ -92,15 +93,16 @@ Na tela: escolha **Rede Neural** no painel e use a seção **Rede neural**:
 - A rede atual fica salva em `%APPDATA%\CartPoleControlLab\rede_dqn.npz` (Windows) ou `~/.cartpole-control-lab/rede_dqn.npz` e volta ao abrir o programa.
 - Se a planta atual (massas, comprimento, força, gravidade) for diferente da planta do treino, o painel avisa: a rede só conhece o que treinou.
 
-Redes de demonstração em `demos/` (física padrão, treino com perturbação, um treino contínuo salvo em 500, 1000 e 1500). Avaliação em 50 partidas de até 10 s com fim em 12°:
+Redes de demonstração em `demos/` (física padrão, treino com perturbação, um treino contínuo salvo em 500, 1000 e 1500). Avaliação como na bancada: 30 partidas de até 30 s, queda em 90°:
 
-| Rede | Sem perturbação | Com empurrões de ±20 N |
+| Rede | Sem perturbação | Com empurrões de ±20 N (a cada ~3 s) |
 |---|---|---|
-| `rede_500.npz` | 10,0 s (100% chegam a 10 s) | 4,4 s (18%) |
-| `rede_1000.npz` | 10,0 s (100%) | 4,4 s (18%) |
-| `rede_1500.npz` | 10,0 s (100%) | 4,9 s (16%) |
+| `rede_500.npz` | 30,0 s (100% chegam a 30 s) | 12,7 s (13%) |
+| `rede_1000.npz` | 30,0 s (100%) | 22,9 s (47%) |
+| `rede_1500.npz` | 30,0 s (100%) | 22,9 s (47%) |
+| PID padrão, para comparar | 30,0 s | 24,8 s |
 
-A rede converge por volta de 500 treinamentos: depois disso nenhuma versão nova superou a guardada de 500 até 1000. Com empurrões de 20 N e atuador de 10 N, muitas partidas passam de 12° por limite físico, não por falta de treino (na bancada a queda é só em 90°).
+Em seis treinos independentes, com 1500 partidas a rede ficou entre 17,8 e 22,9 s com empurrões (média ~20,7 s). Até a 0.4.1 a partida de treino acabava em 12°: a rede nunca via o pêndulo inclinado, não aprendia a se recuperar e caía a cada empurrão (7,2 s). Redes salvas pela 0.4.x não carregam na 0.5.0 (a entrada da rede mudou): treine de novo ou use as de `demos/`.
 
 ## Métricas
 
@@ -115,7 +117,7 @@ Em Windows 10/11 64 bits: `build_windows.bat` (precisa do Python 3.12 com o laun
 ```bash
 pip install -r requirements-dev.txt
 pytest -m "not slow"      # ~20 s
-pytest -m slow -s         # treino completo de 500 partidas
+pytest -m slow -s         # treino de 1000 partidas (~2 min) e avaliação com empurrões
 ```
 
 ## Estrutura

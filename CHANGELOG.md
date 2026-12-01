@@ -1,5 +1,16 @@
 # Histórico de mudanças
 
+## 0.5.0
+
+- **A rede aprende a se recuperar de empurrões.** Na bancada, com empurrões de 20 N, passou de 7,2 s para ~20 s de 30 (PID: 24,8 s), e melhora com mais treino.
+  - A partida de treino só acaba na queda (90°), como na bancada; antes acabava em 12° e a rede nunca via o pêndulo inclinado.
+  - Recompensa por passo = cos θ (antes +1 fixo: ficar torto valia o mesmo que ficar em pé).
+  - Escala de entrada do ângulo cobre até 90°.
+  - Alvo do aprendizado limitado a 0–100: sem isso os valores da rede divergiam (medido: 300 mil) e ela desaprendia.
+  - Melhores pesos escolhidos com partidas de 30 s com empurrões (com 10 s quase toda versão empatava).
+- Nota da melhor versão na tela de 0 a 100.
+- **Incompatível:** redes salvas pela 0.4.x não carregam (mensagem explica); redes de exemplo novas em `demos/`.
+
 ## 0.4.1
 
 - Tela de treinamento: tempo estimado antes de treinar (pelo ritmo medido no último treino), tempo decorrido e quanto falta durante o treino, duração do último treino.
