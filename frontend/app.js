@@ -38,7 +38,11 @@ function connect() {
     const data = JSON.parse(event.data);
     if (data.type !== "state") return;
     latest = data;
-    if (!initialized) { syncInputsFromServer(data); initialized = true; }
+    if (!initialized) {
+      syncInputsFromServer(data);
+      initialized = true;
+      if (data.training.running) showTrainView(true); // aba recarregada no meio do treino
+    }
     ingest(data);
     updateDashboard(data);
   };
@@ -662,6 +666,7 @@ function updateTraining(d) {
   const pct = t.total ? Math.min(100, 100 * t.done / t.total) : 0;
   $("trainProgress").style.width = `${pct}%`;
   $("trainProgressText").textContent = t.running ? `Partida ${t.done} de ${t.total}`
+    : t.last_error ? `Treino parou por erro: ${t.last_error}`
     : !t.total ? "Pronto para treinar"
     : t.done < t.total ? `Treino interrompido: ${t.done} de ${t.total} partidas (o que aprendeu foi mantido)`
     : `Treino concluído: ${t.done} de ${t.total} partidas`;

@@ -161,6 +161,7 @@ class Trainer:
         self._total = 0
         self._envs: list[list] = []
         self._curve: list[float] = []
+        self._last_error: str | None = None
         path = self.data_dir / FILE_NAME
         if path.exists():
             try:
@@ -180,6 +181,7 @@ class Trainer:
             self._total = int(np.clip(int(episodes), 1, MAX_EPISODES))
             self._curve = []
             self._envs = []
+            self._last_error = None
         base = {k: float(plant[k]) for k in PLANT_KEYS}
         self._thread = threading.Thread(
             target=self._run,
@@ -239,6 +241,7 @@ class Trainer:
                 "best_score": agent.best_score,
                 "trained": agent.trained,
                 "meta": dict(agent.meta),
+                "last_error": self._last_error,
             }
 
     # -- treino ---------------------------------------------------------------
@@ -270,12 +273,12 @@ class Trainer:
 
     def _run(self, total: int, base: dict, track_half: float, disturb: bool, randomize: bool):
         agent = self.agent
-        vec = VecCartPole(N_ENVS, base, track_half, disturb, randomize, np.random.default_rng())
         recent: deque = deque(maxlen=20)
         done = 0
         next_eval = EVAL_EVERY
         last = time.perf_counter()
         try:
+            vec = VecCartPole(N_ENVS, base, track_half, disturb, randomize, np.random.default_rng())
             if agent.best is not None:
                 # A nota do melhor antigo foi medida em outra planta/condição: julga de novo
                 # nas condições deste treino, senão o Play pode ficar preso na rede antiga.
@@ -319,6 +322,9 @@ class Trainer:
             with self.lock:
                 agent.meta = {"plant": base, "disturb": disturb, "randomize": randomize,
                               "date": datetime.now().isoformat(timespec="seconds")}
+        except Exception as exc:  # sem isso a tela mostraria só "interrompido"
+            with self.lock:
+                self._last_error = f"{type(exc).__name__}: {exc}"
         finally:
             with self.lock:
                 self.running = False

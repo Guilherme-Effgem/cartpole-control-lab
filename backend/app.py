@@ -55,6 +55,12 @@ async def nn_download():
 
 @app.post("/nn/upload")
 async def nn_upload(request: Request):
+    try:
+        declared = int(request.headers.get("content-length", "0"))
+    except ValueError:
+        declared = 0
+    if declared > MAX_UPLOAD:
+        raise HTTPException(413, "arquivo grande demais")
     data = await request.body()
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "arquivo grande demais")
